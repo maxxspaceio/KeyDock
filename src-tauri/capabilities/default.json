@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "KeyDock 主窗口权限：仅核心 IPC 与事件监听，其余能力全部走 Rust 命令。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

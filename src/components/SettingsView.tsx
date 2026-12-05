@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useState } from "react";
+
+import { call, errorMessage } from "../lib/api";
+import { eventToHotkey, hotkeyLabel, hotkeyTokens } from "../lib/keys";
+import { Icon } from "./Icon";
+import type { Settings, ThemeMode } from "../types";
+import type { ToastMessage } from "./Toast";
+
+const THEMES: Array<{ value: ThemeMode; label: string }> = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+];
+
+export function SettingsView({
+  settings,
+  activeHotkey,
+  hotkeyWarning,
+  configPath,
+  version,
+  onBack,
+  onChange,
+  notify,
+}: {
+  settings: Settings;
+  activeHotkey: string | null;
+  hotkeyWarning: string | null;
+  configPath: string;
+  version: string;
+  onBack: () => void;
+  onChange: (settings: Settings) => Promise<void>;
+  notify: (message: string, type?: ToastMessage["type"]) => void;
+}) {
+  const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+
+  const apply = useCallback(
+    async (next: Settings, success?: string) => {
+      try {
+        await onChange(next);
+        if (success) notify(success, "success");
+      } catch (error) {
+        notify(errorMessage(error), "error");
+      }
+    },
+    [notify, onChange],
+  );
+
+  useEffect(() => {
+    if (!recording) return;
+    document.body.dataset.recording = "1";
+    const handler = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        setRecording(false);
+        setHint(null);
+        return;
+      }
+      if (!event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        setHint("请至少使用一个修饰键：Ctrl / Alt / Shift / Win");
+        return;
+      }
+      const hotkey = eventToHotkey(event);
+      if (!hotkey) {
+        setHint("继续按下主键，例如 Space 或 K");
+        return;
+      }
+      setRecording(false);
+      setHint(null);
+      void apply(
+        { ...settings, hotkey },
+        `快捷键已更新为 ${hotkeyLabel(hotkey)}`,
+      );
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => {
+      window.removeEventListener("keydown", handler, true);
+      delete document.body.dataset.recording;
+    };
+  }, [apply, recording, settings]);
+
+  const tokens = hotkeyTokens(activeHotkey ?? settings.hotkey);
+
+  return (
+    <>
+      <header className="panel-header detail-header">
+        <button className="icon-btn" onClick={onBack} title="返回启动器" aria-label="返回启动器">
+          <Icon name="back" size={18} />
+        </button>
+        <div className="header-title">
+          <h1>设置</h1>
+          <span>快捷键、外观与运行方式</span>
+        </div>
+        <span className="version-pill mono">v{version}</span>
+      </header>
+
+      <div className="settings-body">
+        <section className="settings-section">
+          <div className="section-head">
+            <h2>全局快捷键</h2>
+            <span className="section-note">默认 Win + Space</span>
+          </div>
+          <div className={`hotkey-card ${recording ? "is-recording" : ""}`}>
+            <div className="hotkey-keys">
+              {recording ? (
+                <span className="hotkey-placeholder">请按下新的快捷键…</span>
+              ) : tokens.length ? (
+                tokens.map((token, index) => (
+                  <kbd key={`${token}-${index}`} className="keycap">
+                    {token}
+                  </kbd>
+                ))
+              ) : (
+                <span className="hotkey-placeholder">未注册快捷键</span>
+              )}
+            </div>
+            <button
+              className="btn btn-ghost"
+              onClick={() => {
+                setRecording((value) => !value);
+                setHint(null);
+              }}
+            >
+              {recording ? "取消录制" : "修改快捷键"}
+            </button>
+          </div>
+          <p className="settings-hint">
+            {hint ??
+              "Win + Space 可能被 Windows 输入法占用；注册失败时会自动回退到 Ctrl + Alt + Space。"}
+          </p>
+          {hotkeyWarning && (
+            <div className="warning-banner">
+              <Icon name="alert" size={15} />
+              {hotkeyWarning}
+            </div>
+          )}
+        </section>
+
+        <section className="settings-section">
+          <div className="section-head">
+            <h2>外观</h2>
+          </div>
+          <div className="segmented" role="tablist" aria-label="主题">
+            {THEMES.map((theme) => (
+              <button
+                key={theme.value}
+                role="tab"
+                aria-selected={settings.theme === theme.value}
+                className={`segment ${settings.theme === theme.value ? "is-active" : ""}`}
+                onClick={() =>
+                  void apply({ ...settings, theme: theme.value }, `外观已切换为${theme.label}`)
+                }
+              >
+                {theme.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="section-head">
+            <h2>行为</h2>
+          </div>
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">失焦自动隐藏</div>
+              <p className="settings-hint">点击面板以外的区域时自动收起，符合启动器习惯。</p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={settings.hideOnBlur}
+              className={`switch ${settings.hideOnBlur ? "is-on" : ""}`}
+              onClick={() =>
+                void apply({
+                  ...settings,
+                  hideOnBlur: !settings.hideOnBlur,
+                })
+              }
+            >
+              <span className="switch-thumb" />
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="section-head">
+            <h2>关于</h2>
+          </div>
+          <div className="about-card">
+            <div className="about-row">
+              <span className="field-label">版本</span>
+              <span className="mono">KeyDock v{version}</span>
+            </div>
+            <div className="about-row">
+              <span className="field-label">出品</span>
+              <span className="mono">MaxxSpace</span>
+            </div>
+            <div className="about-row">
+              <span className="field-label">配置文件</span>
+              <span className="mono about-path" title={configPath}>
+                {configPath}
+              </span>
+            </div>
+            <div className="about-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() =>
+                  call("open_config_folder").catch((e) => notify(errorMessage(e), "error"))
+                }
+              >
+                <Icon name="folder" size={15} />
+                打开配置目录
+              </button>
+              <button
+                className="btn btn-ghost danger-text"
+                onClick={() => void call("quit_app").catch(() => undefined)}
+              >
+                <Icon name="power" size={15} />
+                退出 KeyDock
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer className="panel-footer">
+        <span className="footer-path mono">
+          关闭面板不会退出，KeyDock 常驻系统托盘
+        </span>
+        <div className="footer-hints">
+          <span>Esc 返回</span>
+        </div>
+      </footer>
+    </>
+  );
+}

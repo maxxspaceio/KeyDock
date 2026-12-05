@@ -1,0 +1,689 @@
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Instant;
+
+use futures_util::StreamExt;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::apps::{self, AppView};
+use crate::config::{self, AppEntry, Settings};
+use crate::release::{self, ReleaseInfo};
+use crate::state::AppState;
+use crate::{SUPPRESS_HIDE, EXITING};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateView {
+    pub config_path: String,
+    pub downloads_dir: String,
+    pub settings: Settings,
+    pub apps: Vec<AppView>,
+    pub active_hotkey: Option<String>,
+    pub hotkey_warning: Option<String>,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsResult {
+    pub settings: Settings,
+    pub active_hotkey: Option<String>,
+    pub hotkey_warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvCheck {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub app_id: String,
+    pub phase: String,
+    pub percent: f64,
+    pub received: u64,
+    pub total: u64,
+    pub detail: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallResult {
+    pub status: String,
+    pub installer_path: String,
+    pub version: String,
+}
+
+fn build_view(state: &AppState) -> StateView {
+    let config = state
+        .config
+        .lock()
+        .map(|c| c.clone())
+        .unwrap_or_default();
+    let apps = config
+        .apps
+        .iter()
+        .map(|app| AppView {
+            app: app.clone(),
+            installed: apps::is_installed(app),
+            icon_data_url: apps::icon_data_url(
+                app,
+                &state.icon_cache_dir,
+                &state.icon_memory,
+            ),
+        })
+        .collect();
+    let active_hotkey = state.active_hotkey.lock().ok().and_then(|v| v.clone());
+    let hotkey_warning = state.hotkey_warning.lock().ok().and_then(|v| v.clone());
+    StateView {
+        config_path: state.config_path.to_string_lossy().to_string(),
+        downloads_dir: state.downloads_dir.to_string_lossy().to_string(),
+        settings: config.settings,
+        apps,
+        active_hotkey,
+        hotkey_warning,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn get_state(state: State<'_, AppState>) -> StateView {
+    build_view(&state)
+}
+
+#[tauri::command]
+pub fn save_app(state: State<'_, AppState>, app: AppEntry) -> Result<StateView, String> {
+    let mut entry = app;
+    entry.name = entry.name.trim().to_string();
+    if entry.name.is_empty() {
+        return Err("应用名称不能为空".into());
+    }
+    entry.description = entry.description.trim().to_string();
+    entry.exe_path = entry.exe_path.trim().to_string();
+    entry.working_dir = entry.working_dir.trim().to_string();
+    entry.icon_path = entry.icon_path.trim().to_string();
+    entry.launch_args = entry.launch_args.trim().to_string();
+    entry.install_source.value = entry.install_source.value.trim().to_string();
+    if !matches!(
+        entry.install_source.kind.as_str(),
+        "none" | "github" | "file" | "url"
+    ) {
+        entry.install_source.kind = "none".into();
+    }
+    if entry.install_source.kind == "github" {
+        release::parse_github_ref(&entry.install_source.value)?;
+    }
+    if entry.category.trim().is_empty() {
+        entry.category = "other".into();
+    }
+    if entry.id.trim().is_empty() {
+        entry.id = uuid::Uuid::new_v4().to_string();
+    }
+
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    if let Some(existing) = guard.apps.iter_mut().find(|a| a.id == entry.id) {
+        *existing = entry;
+    } else {
+        guard.apps.push(entry);
+    }
+    config::save(&state.config_path, &guard)?;
+    drop(guard);
+    Ok(build_view(&state))
+}
+
+#[tauri::command]
+pub fn delete_app(state: State<'_, AppState>, id: String) -> Result<StateView, String> {
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    guard.apps.retain(|app| app.id != id);
+    config::save(&state.config_path, &guard)?;
+    drop(guard);
+    Ok(build_view(&state))
+}
+
+#[tauri::command]
+pub fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> Result<SettingsResult, String> {
+    let mut next = settings;
+    next.hotkey = next.hotkey.trim().to_string();
+    if next.hotkey.is_empty() {
+        return Err("快捷键不能为空".into());
+    }
+    if !matches!(next.theme.as_str(), "system" | "light" | "dark") {
+        next.theme = "system".into();
+    }
+
+    let current = state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .settings
+        .clone();
+    let hotkey_changed = current.hotkey != next.hotkey;
+
+    let (active, warning) = if hotkey_changed {
+        let result = crate::hotkey::apply(&app, &next.hotkey)?;
+        if let Ok(mut slot) = state.active_hotkey.lock() {
+            *slot = Some(result.0.clone());
+        }
+        if let Ok(mut slot) = state.hotkey_warning.lock() {
+            *slot = result.1.clone();
+        }
+        result
+    } else {
+        (
+            state
+                .active_hotkey
+                .lock()
+                .ok()
+                .and_then(|v| v.clone())
+                .unwrap_or_else(|| next.hotkey.clone()),
+            state.hotkey_warning.lock().ok().and_then(|v| v.clone()),
+        )
+    };
+
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    guard.settings = next.clone();
+    config::save(&state.config_path, &guard)?;
+    drop(guard);
+
+    Ok(SettingsResult {
+        settings: next,
+        active_hotkey: Some(active),
+        hotkey_warning: warning,
+    })
+}
+
+#[tauri::command]
+pub fn reload_config(state: State<'_, AppState>) -> Result<StateView, String> {
+    let loaded = config::load_or_create(&state.config_path)?;
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    *guard = loaded;
+    drop(guard);
+    Ok(build_view(&state))
+}
+
+#[tauri::command]
+pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let entry = state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .apps
+        .iter()
+        .find(|app| app.id == id)
+        .cloned()
+        .ok_or_else(|| "找不到该应用".to_string())?;
+    if !apps::is_installed(&entry) {
+        return Err("应用尚未安装".into());
+    }
+    apps::launch(&entry)?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_launcher(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    EXITING.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn open_config(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = state.config_path.to_string_lossy().to_string();
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| format!("打开配置文件失败：{e}"))
+}
+
+#[tauri::command]
+pub fn open_config_folder(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = state
+        .config_path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    app.opener()
+        .open_path(dir, None::<&str>)
+        .map_err(|e| format!("打开配置目录失败：{e}"))
+}
+
+#[tauri::command]
+pub fn open_downloads(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let _ = std::fs::create_dir_all(&state.downloads_dir);
+    app.opener()
+        .open_path(
+            state.downloads_dir.to_string_lossy().to_string(),
+            None::<&str>,
+        )
+        .map_err(|e| format!("打开下载目录失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn pick_file(app: AppHandle, kind: String) -> Result<Option<String>, String> {
+    SUPPRESS_HIDE.store(true, Ordering::SeqCst);
+    // 文件对话框抢焦点期间临时取消置顶，避免被启动器窗口盖住。
+    let window = app.get_webview_window("main");
+    if let Some(main) = &window {
+        let _ = main.set_always_on_top(false);
+    }
+    let handle = app.clone();
+    let parent = window.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = handle.dialog();
+        let mut builder = dialog.file();
+        if let Some(parent) = &parent {
+            builder = builder.set_parent(parent);
+        }
+        match kind.as_str() {
+            "installer" => builder
+                .add_filter("安装包", &["exe", "msi"])
+                .blocking_pick_file(),
+            "icon" => builder
+                .add_filter("图标", &["png", "ico", "jpg", "jpeg", "svg"])
+                .blocking_pick_file(),
+            "directory" => builder.blocking_pick_folder(),
+            _ => builder
+                .add_filter("可执行文件", &["exe"])
+                .blocking_pick_file(),
+        }
+    })
+    .await
+    .map_err(|e| format!("打开文件选择器失败：{e}"))?;
+
+    SUPPRESS_HIDE.store(false, Ordering::SeqCst);
+    if let Some(main) = &window {
+        let _ = main.set_always_on_top(true);
+        let _ = main.set_focus();
+    }
+    Ok(result
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string()))
+}
+
+fn find_app(state: &AppState, id: &str) -> Result<AppEntry, String> {
+    state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .apps
+        .iter()
+        .find(|app| app.id == id)
+        .cloned()
+        .ok_or_else(|| "找不到该应用".to_string())
+}
+
+#[tauri::command]
+pub async fn resolve_install(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<ReleaseInfo, String> {
+    let entry = find_app(&state, &app_id)?;
+    resolve_source(&state, &entry).await
+}
+
+async fn resolve_source(state: &AppState, entry: &AppEntry) -> Result<ReleaseInfo, String> {
+    match entry.install_source.kind.as_str() {
+        "github" => {
+            let reference = release::parse_github_ref(&entry.install_source.value)?;
+            release::resolve_github(&state.http, &reference).await
+        }
+        "file" => release::resolve_local(&entry.install_source.value),
+        "url" => {
+            if entry.install_source.value.trim().is_empty() {
+                return Err("下载地址为空".into());
+            }
+            Ok(release::resolve_direct_url(
+                entry.install_source.value.trim(),
+            ))
+        }
+        _ => Err("尚未配置安装来源，请先在应用配置里填写 GitHub Release 地址".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn check_environment(
+    state: State<'_, AppState>,
+) -> Result<Vec<EnvCheck>, String> {
+    let mut checks = Vec::new();
+
+    let network = state
+        .http
+        .get("https://api.github.com/rate_limit")
+        .header("User-Agent", "KeyDock")
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await;
+    match network {
+        Ok(response) => {
+            checks.push(EnvCheck {
+                id: "github".into(),
+                label: "GitHub 连通性".into(),
+                status: "ok".into(),
+                detail: format!("api.github.com 响应 HTTP {}", response.status().as_u16()),
+            });
+        }
+        Err(err) => checks.push(EnvCheck {
+            id: "github".into(),
+            label: "GitHub 连通性".into(),
+            status: "error".into(),
+            detail: format!("无法连接 api.github.com：{err}"),
+        }),
+    }
+
+    let _ = std::fs::create_dir_all(&state.downloads_dir);
+    let probe = state.downloads_dir.join(".write-test");
+    let writable = std::fs::write(&probe, b"ok").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    checks.push(EnvCheck {
+        id: "download".into(),
+        label: "下载目录可写".into(),
+        status: if writable { "ok" } else { "error" }.into(),
+        detail: state.downloads_dir.to_string_lossy().to_string(),
+    });
+
+    let active = state.active_hotkey.lock().ok().and_then(|v| v.clone());
+    let warning = state.hotkey_warning.lock().ok().and_then(|v| v.clone());
+    checks.push(EnvCheck {
+        id: "hotkey".into(),
+        label: "全局快捷键".into(),
+        status: match (&active, &warning) {
+            (Some(_), None) => "ok",
+            (Some(_), Some(_)) => "warn",
+            _ => "error",
+        }
+        .into(),
+        detail: match (active, warning) {
+            (Some(hotkey), None) => format!("已注册 {hotkey}"),
+            (Some(hotkey), Some(message)) => format!("{hotkey}（{message}）"),
+            (None, _) => "未注册快捷键，只能通过托盘打开".into(),
+        },
+    });
+
+    Ok(checks)
+}
+
+fn emit_progress(app: &AppHandle, payload: &InstallProgress) {
+    let _ = app.emit("install-progress", payload.clone());
+}
+
+fn progress(
+    app_id: &str,
+    phase: &str,
+    percent: f64,
+    received: u64,
+    total: u64,
+    detail: impl Into<String>,
+    status: &str,
+) -> InstallProgress {
+    InstallProgress {
+        app_id: app_id.to_string(),
+        phase: phase.into(),
+        percent,
+        received,
+        total,
+        detail: detail.into(),
+        status: status.into(),
+    }
+}
+
+#[tauri::command]
+pub async fn start_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<InstallResult, String> {
+    let entry = find_app(&state, &app_id)?;
+    emit_progress(
+        &app,
+        &progress(&app_id, "resolve", 0.0, 0, 0, "正在解析安装来源…", "running"),
+    );
+
+    let info = match resolve_source(&state, &entry).await {
+        Ok(info) => info,
+        Err(err) => {
+            emit_progress(
+                &app,
+                &progress(&app_id, "error", 0.0, 0, 0, err.clone(), "error"),
+            );
+            return Err(err);
+        }
+    };
+
+    let installer_path = if info.is_local {
+        std::path::PathBuf::from(&info.download_url)
+    } else {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Ok(mut map) = state.cancels.lock() {
+            map.insert(app_id.clone(), cancel.clone());
+        }
+
+        let _ = std::fs::create_dir_all(&state.downloads_dir);
+        let dest = release::destination_path(
+            &state.downloads_dir,
+            &app_id,
+            &info.asset_name,
+        );
+        let _ = std::fs::remove_file(&dest);
+
+        emit_progress(
+            &app,
+            &progress(
+                &app_id,
+                "download",
+                0.0,
+                0,
+                info.size,
+                format!("开始下载 {}（{}）", info.asset_name, human_size(info.size)),
+                "running",
+            ),
+        );
+
+        let result = download(
+            &app,
+            state.http.clone(),
+            &app_id,
+            &info.download_url,
+            &dest,
+            info.size,
+            cancel.clone(),
+        )
+        .await;
+
+        if let Ok(mut map) = state.cancels.lock() {
+            map.remove(&app_id);
+        }
+
+        match result {
+            Ok(true) => dest,
+            Ok(false) => {
+                emit_progress(
+                    &app,
+                    &progress(&app_id, "cancelled", 0.0, 0, 0, "已取消下载", "cancelled"),
+                );
+                return Ok(InstallResult {
+                    status: "cancelled".into(),
+                    installer_path: String::new(),
+                    version: info.version,
+                });
+            }
+            Err(err) => {
+                emit_progress(
+                    &app,
+                    &progress(&app_id, "error", 0.0, 0, 0, err.clone(), "error"),
+                );
+                return Err(err);
+            }
+        }
+    };
+
+    emit_progress(
+        &app,
+        &progress(
+            &app_id,
+            "install",
+            100.0,
+            0,
+            0,
+            "正在启动安装程序…",
+            "running",
+        ),
+    );
+
+    if let Err(err) = apps::shell_open(&installer_path, None) {
+        emit_progress(
+            &app,
+            &progress(&app_id, "error", 100.0, 0, 0, err.clone(), "error"),
+        );
+        return Err(err);
+    }
+
+    emit_progress(
+        &app,
+        &progress(
+            &app_id,
+            "install",
+            100.0,
+            0,
+            0,
+            "安装程序已启动，完成安装后点击「重新检测」",
+            "done",
+        ),
+    );
+
+    Ok(InstallResult {
+        status: "launched".into(),
+        installer_path: installer_path.to_string_lossy().to_string(),
+        version: info.version,
+    })
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[unit])
+    } else {
+        format!("{:.1} {}", value, UNITS[unit])
+    }
+}
+
+async fn download(
+    app: &AppHandle,
+    client: reqwest::Client,
+    app_id: &str,
+    url: &str,
+    dest: &std::path::Path,
+    expected_size: u64,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<bool, String> {
+    let response = client
+        .get(url)
+        .header("User-Agent", "KeyDock")
+        .send()
+        .await
+        .map_err(|e| format!("下载失败：{e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "下载失败：HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let total = response.content_length().unwrap_or(expected_size);
+    let mut file = std::fs::File::create(dest).map_err(|e| format!("创建下载文件失败：{e}"))?;
+    let mut stream = response.bytes_stream();
+    let mut received: u64 = 0;
+    let mut last_emit = Instant::now();
+
+    while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::SeqCst) {
+            drop(file);
+            let _ = std::fs::remove_file(dest);
+            return Ok(false);
+        }
+        let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
+        use std::io::Write;
+        file.write_all(&chunk)
+            .map_err(|e| format!("写入下载文件失败：{e}"))?;
+        received += chunk.len() as u64;
+
+        if last_emit.elapsed().as_millis() >= 80 {
+            last_emit = Instant::now();
+            let percent = if total > 0 {
+                (received as f64 / total as f64 * 100.0).min(99.9)
+            } else {
+                0.0
+            };
+            emit_progress(
+                app,
+                &progress(
+                    app_id,
+                    "download",
+                    percent,
+                    received,
+                    total,
+                    format!("下载中 {} / {}", human_size(received), human_size(total)),
+                    "running",
+                ),
+            );
+        }
+    }
+
+    drop(file);
+    emit_progress(
+        app,
+        &progress(
+            app_id,
+            "download",
+            100.0,
+            received,
+            total,
+            format!("下载完成（{}）", human_size(received)),
+            "done",
+        ),
+    );
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn cancel_install(state: State<'_, AppState>, app_id: String) {
+    if let Ok(map) = state.cancels.lock() {
+        if let Some(flag) = map.get(&app_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// 允许前端以 base64 直接读取自定义图标（用于新增应用时的即时预览）。
+#[tauri::command]
+pub fn preview_icon(path: String) -> Option<String> {
+    crate::icon::custom_icon_data_url(std::path::Path::new(&path))
+}
+
