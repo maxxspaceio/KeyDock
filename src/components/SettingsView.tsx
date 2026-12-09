@@ -194,6 +194,25 @@ export function SettingsView({
               <span className="switch-thumb" />
             </button>
           </div>
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">开机自动启动</div>
+              <p className="settings-hint">登录 Windows 后自动运行 KeyDock，并驻留系统托盘。</p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={settings.autoStart}
+              className={`switch ${settings.autoStart ? "is-on" : ""}`}
+              onClick={() =>
+                void apply(
+                  { ...settings, autoStart: !settings.autoStart },
+                  settings.autoStart ? "已关闭开机自启动" : "已开启开机自启动",
+                )
+              }
+            >
+              <span className="switch-thumb" />
+            </button>
+          </div>
         </section>
 
         <section className="settings-section">

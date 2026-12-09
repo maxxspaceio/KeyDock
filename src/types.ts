@@ -30,6 +30,7 @@ export interface Settings {
   theme: ThemeMode;
   hideOnBlur: boolean;
   hotkeyNoticeDismissed: boolean;
+  autoStart: boolean;
 }
 
 export interface StateView {

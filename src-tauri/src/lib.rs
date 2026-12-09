@@ -143,6 +143,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show(app);
         }))
@@ -156,6 +160,7 @@ pub fn run() {
                 eprintln!("KeyDock 配置加载失败：{err}");
                 config::ConfigFile::default()
             });
+            let auto_start = loaded.settings.auto_start;
             let stats_path = home.join(".keydock").join("stats.json");
             let stats = config::load_stats(&stats_path).unwrap_or_else(|err| {
                 eprintln!("KeyDock 启动统计加载失败：{err}");
@@ -179,6 +184,17 @@ pub fn run() {
                 downloads_dir: local_dir.join("downloads"),
                 icon_memory: Mutex::new(HashMap::new()),
             });
+
+            use tauri_plugin_autostart::ManagerExt as _;
+            let auto_launch = app.autolaunch();
+            let auto_start_result = if auto_start {
+                auto_launch.enable()
+            } else {
+                auto_launch.disable()
+            };
+            if let Err(err) = auto_start_result {
+                eprintln!("KeyDock 开机自启动设置失败：{err}");
+            }
 
             if let Err(err) = setup_config_watcher(app.handle()) {
                 eprintln!("KeyDock {err}");

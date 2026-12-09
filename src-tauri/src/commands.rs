@@ -201,6 +201,17 @@ pub fn update_settings(
         )
     };
 
+    if current.auto_start != next.auto_start {
+        use tauri_plugin_autostart::ManagerExt as _;
+        let auto_launch = app.autolaunch();
+        let result = if next.auto_start {
+            auto_launch.enable()
+        } else {
+            auto_launch.disable()
+        };
+        result.map_err(|e| format!("设置开机自启动失败：{e}"))?;
+    }
+
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
     guard.settings = next.clone();
     config::save(&state.config_path, &guard)?;

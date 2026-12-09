@@ -63,6 +63,7 @@ pub struct Settings {
     pub hide_on_blur: bool,
     /// 是否永久关闭快捷键回退提示；修改快捷键时重置。
     pub hotkey_notice_dismissed: bool,
+    pub auto_start: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +73,7 @@ impl Default for Settings {
             theme: "system".into(),
             hide_on_blur: true,
             hotkey_notice_dismissed: false,
+            auto_start: false,
         }
     }
 }

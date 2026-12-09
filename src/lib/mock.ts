@@ -75,6 +75,7 @@ let settings: Settings = {
   theme: "light",
   hideOnBlur: true,
   hotkeyNoticeDismissed: false,
+  autoStart: false,
 };
 
 const configPath = "C:/Users/Administrator/.keydock/apps.config.json";
