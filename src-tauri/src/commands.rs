@@ -598,6 +598,7 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
         &info.download_url,
         &dest,
         info.size,
+        info.sha256_url.as_deref(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     )
     .await?;
@@ -758,6 +759,7 @@ pub async fn start_install(
             &info.download_url,
             &dest,
             info.size,
+            info.sha256_url.as_deref(),
             cancel.clone(),
         )
         .await;
@@ -869,6 +871,59 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
+async fn verify_sha256(
+    client: &reqwest::Client,
+    url: &str,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let response = client
+        .get(url)
+        .header("User-Agent", "KeyDock")
+        .send()
+        .await
+        .map_err(|e| format!("下载 SHA-256 校验文件失败：{e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "下载 SHA-256 校验文件失败：HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("读取 SHA-256 校验文件失败：{e}"))?;
+    let expected = release::parse_sha256_checksum(&body)
+        .ok_or_else(|| "SHA-256 校验文件格式无效".to_string())?;
+
+    let path = path.to_path_buf();
+    let actual = tauri::async_runtime::spawn_blocking(move || {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+
+        let mut file = std::fs::File::open(path).map_err(|e| format!("读取安装包失败：{e}"))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer).map_err(|e| format!("读取安装包失败：{e}"))?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        Ok::<String, String>(format!("{:x}", hasher.finalize()))
+    })
+    .await
+    .map_err(|e| format!("SHA-256 校验任务失败：{e}"))??;
+
+    if actual != expected {
+        return Err(format!(
+            "SHA-256 校验失败：期望 {expected}，实际 {actual}"
+        ));
+    }
+    tracing::info!("安装包 SHA-256 校验通过");
+    Ok(())
+}
+
 async fn download(
     app: &AppHandle,
     client: reqwest::Client,
@@ -876,6 +931,7 @@ async fn download(
     url: &str,
     dest: &std::path::Path,
     expected_size: u64,
+    checksum_url: Option<&str>,
     cancel: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<bool, String> {
     let response = client
@@ -928,6 +984,24 @@ async fn download(
     }
 
     drop(file);
+    if let Some(checksum_url) = checksum_url {
+        emit_progress(
+            app,
+            &progress(
+                app_id,
+                "download",
+                100.0,
+                received,
+                total,
+                "正在校验安装包 SHA-256…",
+                "running",
+            ),
+        );
+        if let Err(err) = verify_sha256(&client, checksum_url, dest).await {
+            let _ = std::fs::remove_file(dest);
+            return Err(format!("{err}，已删除安装包"));
+        }
+    }
     emit_progress(
         app,
         &progress(

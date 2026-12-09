@@ -173,6 +173,7 @@ export async function mockInvoke<T>(
         downloadUrl: "https://github.com/MaxxSpace/app/releases/download/v1.4.0/app-setup.exe",
         pageUrl: "https://github.com/MaxxSpace/app/releases/tag/v1.4.0",
         isLocal: false,
+        sha256Url: null,
       } satisfies ReleaseInfo as T;
     }
 

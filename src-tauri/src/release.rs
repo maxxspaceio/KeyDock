@@ -13,6 +13,7 @@ pub struct ReleaseInfo {
     pub download_url: String,
     pub page_url: String,
     pub is_local: bool,
+    pub sha256_url: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -152,6 +153,28 @@ async fn github_json(client: &reqwest::Client, url: &str) -> Result<serde_json::
         .map_err(|e| format!("解析 GitHub 响应失败：{e}"))
 }
 
+fn find_sha256_url(assets: &[serde_json::Value], asset_name: &str) -> Option<String> {
+    for extension in [".sha256", ".sha256sum"] {
+        let expected = format!("{asset_name}{extension}");
+        if let Some(asset) = assets.iter().find(|asset| {
+            asset
+                .get("name")
+                .and_then(|value| value.as_str())
+                .map(|name| name.eq_ignore_ascii_case(&expected))
+                .unwrap_or(false)
+        }) {
+            if let Some(url) = asset
+                .get("browser_download_url")
+                .and_then(|value| value.as_str())
+                .filter(|url| !url.is_empty())
+            {
+                return Some(url.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub async fn resolve_github(
     client: &reqwest::Client,
     reference: &GitHubRef,
@@ -173,6 +196,7 @@ pub async fn resolve_github(
                 download_url: url.clone(),
                 page_url: url.clone(),
                 is_local: false,
+                sha256_url: None,
             });
         }
     };
@@ -201,7 +225,7 @@ pub async fn resolve_github(
         .unwrap_or_default();
 
     let mut best: Option<(i32, String, u64, String)> = None;
-    for asset in assets {
+    for asset in &assets {
         let name = asset
             .get("name")
             .and_then(|v| v.as_str())
@@ -236,6 +260,7 @@ pub async fn resolve_github(
         );
     };
 
+    let sha256_url = find_sha256_url(&assets, &asset_name);
     Ok(ReleaseInfo {
         kind: "github".into(),
         version,
@@ -244,6 +269,7 @@ pub async fn resolve_github(
         download_url,
         page_url,
         is_local: false,
+        sha256_url,
     })
 }
 
@@ -265,6 +291,7 @@ pub fn resolve_local(path: &str) -> Result<ReleaseInfo, String> {
         download_url: file.to_string_lossy().to_string(),
         page_url: String::new(),
         is_local: true,
+        sha256_url: None,
     })
 }
 
@@ -284,6 +311,7 @@ pub fn resolve_direct_url(url: &str) -> ReleaseInfo {
         download_url: url.to_string(),
         page_url: url.to_string(),
         is_local: false,
+        sha256_url: None,
     }
 }
 
@@ -296,6 +324,15 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     ) {
         (Ok(candidate), Ok(current)) => candidate > current,
         _ => candidate != current,
+    }
+}
+
+pub fn parse_sha256_checksum(raw: &str) -> Option<String> {
+    let value = raw.split_whitespace().next()?;
+    if value.len() == 64 && value.chars().all(|char| char.is_ascii_hexdigit()) {
+        Some(value.to_ascii_lowercase())
+    } else {
+        None
     }
 }
 
@@ -401,6 +438,31 @@ mod tests {
         assert!(is_newer_version("0.1.0", "0.0.9"));
         assert!(!is_newer_version("v0.0.2", "0.0.2"));
         assert!(!is_newer_version("0.0.1", "0.0.2"));
+    }
+
+    #[test]
+    fn finds_matching_sha256_asset() {
+        let assets = serde_json::json!([
+            {"name": "app.exe.sha256sum", "browser_download_url": "sum"},
+            {"name": "app.exe.sha256", "browser_download_url": "sha"},
+            {"name": "other.exe.sha256", "browser_download_url": "other"}
+        ]);
+        let assets = assets.as_array().unwrap();
+        assert_eq!(find_sha256_url(assets, "app.exe").as_deref(), Some("sha"));
+        assert_eq!(find_sha256_url(assets, "other.exe").as_deref(), Some("other"));
+        assert_eq!(find_sha256_url(assets, "missing.exe"), None);
+    }
+
+    #[test]
+    fn parses_sha256_checksum_files() {
+        let hash = "A".repeat(64);
+        assert_eq!(
+            parse_sha256_checksum(&format!("{hash}  KeyDock.exe")),
+            Some("a".repeat(64))
+        );
+        assert_eq!(parse_sha256_checksum(&hash), Some("a".repeat(64)));
+        assert_eq!(parse_sha256_checksum(&"a".repeat(63)), None);
+        assert_eq!(parse_sha256_checksum(&"z".repeat(64)), None);
     }
 
     #[test]

@@ -58,6 +58,7 @@ export interface ReleaseInfo {
   downloadUrl: string;
   pageUrl: string;
   isLocal: boolean;
+  sha256Url: string | null;
 }
 
 export interface UpdateInfo {
