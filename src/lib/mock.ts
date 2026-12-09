@@ -275,6 +275,12 @@ export async function mockInvoke<T>(
     case "pick_file":
       return null as T;
 
+    case "export_config":
+      return configPath as T;
+
+    case "import_config":
+      return stateView() as T;
+
     case "fit_window":
     case "hide_launcher":
     case "quit_app":

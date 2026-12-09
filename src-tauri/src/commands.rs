@@ -340,6 +340,9 @@ pub async fn pick_file(app: AppHandle, kind: String) -> Result<Option<String>, S
                 .add_filter("图标", &["png", "ico", "jpg", "jpeg", "svg"])
                 .blocking_pick_file(),
             "directory" => builder.blocking_pick_folder(),
+            "config" => builder
+                .add_filter("KeyDock 配置", &["json"])
+                .blocking_pick_file(),
             _ => builder
                 .add_filter("可执行文件", &["exe"])
                 .blocking_pick_file(),
@@ -356,6 +359,110 @@ pub async fn pick_file(app: AppHandle, kind: String) -> Result<Option<String>, S
     Ok(result
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub async fn export_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    SUPPRESS_HIDE.store(true, Ordering::SeqCst);
+    let window = app.get_webview_window("main");
+    if let Some(main) = &window {
+        let _ = main.set_always_on_top(false);
+    }
+    let handle = app.clone();
+    let parent = window.clone();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = handle.dialog();
+        let mut builder = dialog
+            .file()
+            .set_file_name("apps.config.json")
+            .add_filter("KeyDock 配置", &["json"]);
+        if let Some(parent) = &parent {
+            builder = builder.set_parent(parent);
+        }
+        builder.blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("打开保存对话框失败：{e}"))?;
+
+    SUPPRESS_HIDE.store(false, Ordering::SeqCst);
+    if let Some(main) = &window {
+        let _ = main.set_always_on_top(true);
+        let _ = main.set_focus();
+    }
+    let Some(path) = selected.and_then(|path| path.into_path().ok()) else {
+        return Ok(None);
+    };
+    let config = state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .clone();
+    config::save(&path, &config)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub async fn import_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<StateView>, String> {
+    let Some(path) = pick_file(app.clone(), "config".into()).await? else {
+        return Ok(None);
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取导入配置失败：{e}"))?;
+    let mut imported = config::parse(&raw)?;
+    if imported.version != config::CONFIG_VERSION {
+        return Err(format!(
+            "不支持的配置版本：{}（当前支持版本 {}）",
+            imported.version,
+            config::CONFIG_VERSION
+        ));
+    }
+    imported.settings.hotkey = imported.settings.hotkey.trim().to_string();
+    if imported.settings.hotkey.is_empty() {
+        return Err("导入配置的快捷键不能为空".into());
+    }
+    if !matches!(imported.settings.theme.as_str(), "system" | "light" | "dark") {
+        imported.settings.theme = "system".into();
+    }
+
+    let current = state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .settings
+        .clone();
+    if current.hotkey != imported.settings.hotkey {
+        imported.settings.hotkey_notice_dismissed = false;
+    }
+
+    let (active, warning) = crate::hotkey::apply(&app, &imported.settings.hotkey)?;
+    if let Ok(mut slot) = state.active_hotkey.lock() {
+        *slot = Some(active);
+    }
+    if let Ok(mut slot) = state.hotkey_warning.lock() {
+        *slot = warning;
+    }
+
+    if current.auto_start != imported.settings.auto_start {
+        use tauri_plugin_autostart::ManagerExt as _;
+        let auto_launch = app.autolaunch();
+        let result = if imported.settings.auto_start {
+            auto_launch.enable()
+        } else {
+            auto_launch.disable()
+        };
+        result.map_err(|e| format!("设置开机自启动失败：{e}"))?;
+    }
+
+    config::save(&state.config_path, &imported)?;
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    *guard = imported;
+    drop(guard);
+    Ok(Some(build_view(&state)))
 }
 
 fn find_app(state: &AppState, id: &str) -> Result<AppEntry, String> {

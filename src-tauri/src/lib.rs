@@ -274,6 +274,8 @@ pub fn run() {
             commands::open_config_folder,
             commands::open_downloads,
             commands::pick_file,
+            commands::export_config,
+            commands::import_config,
             commands::resolve_install,
             commands::check_environment,
             commands::start_install,

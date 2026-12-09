@@ -189,6 +189,14 @@ export default function App() {
     [],
   );
 
+  const handleImport = useCallback(async () => {
+    const next = await call<StateView | null>("import_config");
+    if (next) {
+      setState(next);
+      notify("配置导入成功，快捷键已重新注册", "success");
+    }
+  }, [notify]);
+
   const handleReload = useCallback(async () => {
     try {
       const next = await call<StateView>("reload_config");
@@ -275,6 +283,7 @@ export default function App() {
             version={state.version}
             onBack={() => setView({ kind: "launcher" })}
             onChange={handleSettings}
+            onImport={handleImport}
             notify={notify}
           />
         )}

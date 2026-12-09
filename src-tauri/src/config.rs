@@ -127,19 +127,10 @@ pub fn save_stats(path: &Path, stats: &StatsFile) -> Result<(), String> {
     Ok(())
 }
 
-pub fn load_or_create(path: &Path) -> Result<ConfigFile, String> {
-    if !path.exists() {
-        let config = ConfigFile::default();
-        save(path, &config)?;
-        return Ok(config);
-    }
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("读取配置失败：{e}"))?;
+pub fn parse(raw: &str) -> Result<ConfigFile, String> {
     let raw = raw.trim_start_matches('\u{feff}');
     let mut config: ConfigFile =
         serde_json::from_str(raw).map_err(|e| format!("配置文件格式错误：{e}"))?;
-    if config.version == 0 {
-        config.version = CONFIG_VERSION;
-    }
     for app in &mut config.apps {
         if app.id.trim().is_empty() {
             app.id = uuid::Uuid::new_v4().to_string();
@@ -147,6 +138,20 @@ pub fn load_or_create(path: &Path) -> Result<ConfigFile, String> {
         if app.category.trim().is_empty() {
             app.category = "other".into();
         }
+    }
+    Ok(config)
+}
+
+pub fn load_or_create(path: &Path) -> Result<ConfigFile, String> {
+    if !path.exists() {
+        let config = ConfigFile::default();
+        save(path, &config)?;
+        return Ok(config);
+    }
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("读取配置失败：{e}"))?;
+    let mut config = parse(&raw)?;
+    if config.version == 0 {
+        config.version = CONFIG_VERSION;
     }
     Ok(config)
 }

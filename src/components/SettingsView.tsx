@@ -20,6 +20,7 @@ export function SettingsView({
   version,
   onBack,
   onChange,
+  onImport,
   notify,
 }: {
   settings: Settings;
@@ -29,6 +30,7 @@ export function SettingsView({
   version: string;
   onBack: () => void;
   onChange: (settings: Settings) => Promise<void>;
+  onImport: () => Promise<void>;
   notify: (message: string, type?: ToastMessage["type"]) => void;
 }) {
   const [recording, setRecording] = useState(false);
@@ -235,6 +237,26 @@ export function SettingsView({
               </span>
             </div>
             <div className="about-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() =>
+                  void call<string | null>("export_config")
+                    .then((path) => {
+                      if (path) notify(`配置已导出到 ${path}`, "success");
+                    })
+                    .catch((error) => notify(errorMessage(error), "error"))
+                }
+              >
+                <Icon name="download" size={15} />
+                导出配置
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={() => void onImport().catch((e) => notify(errorMessage(e), "error"))}
+              >
+                <Icon name="install" size={15} />
+                导入配置
+              </button>
               <button
                 className="btn btn-ghost"
                 onClick={() =>
