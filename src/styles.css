@@ -413,6 +413,26 @@ html[data-theme="dark"] .chip.is-active .chip-count {
   flex-shrink: 0;
 }
 
+.notice-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: -3px -3px -3px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.notice-dismiss:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
 /* ---------- App list ---------- */
 
 .app-list {

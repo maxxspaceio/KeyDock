@@ -235,6 +235,12 @@ export default function App() {
             apps={state.apps}
             configPath={state.configPath}
             hotkeyWarning={state.hotkeyWarning}
+            onDismissHotkeyWarning={() =>
+              void handleSettings({
+                ...state.settings,
+                hotkeyNoticeDismissed: true,
+              }).catch((error) => notify(errorMessage(error), "error"))
+            }
             resetToken={showToken}
             onLaunch={handleLaunch}
             onInstall={(app) => setView({ kind: "install", appId: app.id })}

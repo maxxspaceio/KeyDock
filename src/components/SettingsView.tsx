@@ -132,7 +132,20 @@ export function SettingsView({
           {hotkeyWarning && (
             <div className="warning-banner">
               <Icon name="alert" size={15} />
-              {hotkeyWarning}
+              <span>{hotkeyWarning}</span>
+              <button
+                className="notice-dismiss"
+                onClick={() =>
+                  void apply(
+                    { ...settings, hotkeyNoticeDismissed: true },
+                    "已关闭快捷键回退提示",
+                  )
+                }
+                title="不再提示"
+                aria-label="不再提示快捷键回退警告"
+              >
+                <Icon name="close" size={14} />
+              </button>
             </div>
           )}
         </section>

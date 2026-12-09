@@ -84,7 +84,11 @@ fn build_view(state: &AppState) -> StateView {
         })
         .collect();
     let active_hotkey = state.active_hotkey.lock().ok().and_then(|v| v.clone());
-    let hotkey_warning = state.hotkey_warning.lock().ok().and_then(|v| v.clone());
+    let hotkey_warning = if config.settings.hotkey_notice_dismissed {
+        None
+    } else {
+        state.hotkey_warning.lock().ok().and_then(|v| v.clone())
+    };
     StateView {
         config_path: state.config_path.to_string_lossy().to_string(),
         downloads_dir: state.downloads_dir.to_string_lossy().to_string(),
@@ -172,6 +176,9 @@ pub fn update_settings(
         .settings
         .clone();
     let hotkey_changed = current.hotkey != next.hotkey;
+    if hotkey_changed {
+        next.hotkey_notice_dismissed = false;
+    }
 
     let (active, warning) = if hotkey_changed {
         let result = crate::hotkey::apply(&app, &next.hotkey)?;
@@ -200,9 +207,13 @@ pub fn update_settings(
     drop(guard);
 
     Ok(SettingsResult {
-        settings: next,
+        settings: next.clone(),
         active_hotkey: Some(active),
-        hotkey_warning: warning,
+        hotkey_warning: if next.hotkey_notice_dismissed {
+            None
+        } else {
+            warning
+        },
     })
 }
 

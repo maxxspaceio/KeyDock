@@ -29,6 +29,7 @@ export interface Settings {
   hotkey: string;
   theme: ThemeMode;
   hideOnBlur: boolean;
+  hotkeyNoticeDismissed: boolean;
 }
 
 export interface StateView {

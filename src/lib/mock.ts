@@ -74,6 +74,7 @@ let settings: Settings = {
   hotkey: "Super+Space",
   theme: "light",
   hideOnBlur: true,
+  hotkeyNoticeDismissed: false,
 };
 
 const configPath = "C:/Users/Administrator/.keydock/apps.config.json";
@@ -85,7 +86,9 @@ function stateView(): StateView {
     settings: { ...settings },
     apps: apps.map((app) => ({ ...app })),
     activeHotkey: "Ctrl+Alt+Space",
-    hotkeyWarning: "Win+Space 已被系统占用，已临时回退到 Ctrl+Alt+Space，可在设置中更换",
+    hotkeyWarning: settings.hotkeyNoticeDismissed
+      ? null
+      : "Win+Space 已被系统占用，已临时回退到 Ctrl+Alt+Space，可在设置中更换",
     version: "0.1.0",
   };
 }
@@ -134,11 +137,13 @@ export async function mockInvoke<T>(
     }
 
     case "update_settings": {
-      settings = { ...(args?.settings as Settings) };
+      const next = { ...(args?.settings as Settings) };
+      if (next.hotkey !== settings.hotkey) next.hotkeyNoticeDismissed = false;
+      settings = next;
       return {
         settings: { ...settings },
         activeHotkey: "Ctrl+Alt+Space",
-        hotkeyWarning: null,
+        hotkeyWarning: stateView().hotkeyWarning,
       } as T;
     }
 

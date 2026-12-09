@@ -46,6 +46,7 @@ export function LauncherView({
   apps,
   configPath,
   hotkeyWarning,
+  onDismissHotkeyWarning,
   resetToken,
   onLaunch,
   onInstall,
@@ -56,6 +57,7 @@ export function LauncherView({
   apps: AppView[];
   configPath: string;
   hotkeyWarning: string | null;
+  onDismissHotkeyWarning: () => void;
   resetToken: number;
   onLaunch: (app: AppView) => void;
   onInstall: (app: AppView) => void;
@@ -212,6 +214,14 @@ export function LauncherView({
         <div className="hotkey-notice" title={hotkeyWarning}>
           <Icon name="alert" size={13} />
           <span>{hotkeyWarning}</span>
+          <button
+            className="notice-dismiss"
+            onClick={onDismissHotkeyWarning}
+            title="不再提示"
+            aria-label="不再提示快捷键回退警告"
+          >
+            <Icon name="close" size={13} />
+          </button>
         </div>
       )}
 
