@@ -36,7 +36,25 @@ pub fn snapshot_entries() -> HashMap<String, UninstallEntry> {
 
 #[cfg(windows)]
 pub fn snapshot_common_exes() -> HashSet<String> {
-    collect_common_exes()
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, HashSet<String>)>>,
+    > = std::sync::OnceLock::new();
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((captured, snapshot)) = &*guard {
+            if captured.elapsed() < TTL {
+                return snapshot.clone();
+            }
+        }
+    }
+
+    let snapshot = collect_common_exes();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((std::time::Instant::now(), snapshot.clone()));
+    }
+    snapshot
 }
 
 #[cfg(not(windows))]
