@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub const CONFIG_VERSION: u32 = 1;
@@ -90,6 +91,37 @@ impl Default for ConfigFile {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LaunchStat {
+    pub count: u64,
+    /// Unix 时间戳（毫秒），0 表示从未启动。
+    pub last_launched: u64,
+}
+
+pub type StatsFile = HashMap<String, LaunchStat>;
+
+pub fn load_stats(path: &Path) -> Result<StatsFile, String> {
+    if !path.exists() {
+        return Ok(StatsFile::new());
+    }
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("读取启动统计失败：{e}"))?;
+    let raw = raw.trim_start_matches('\u{feff}');
+    serde_json::from_str(raw).map_err(|e| format!("启动统计格式错误：{e}"))
+}
+
+pub fn save_stats(path: &Path, stats: &StatsFile) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建统计目录失败：{e}"))?;
+    }
+    let json =
+        serde_json::to_string_pretty(stats).map_err(|e| format!("序列化启动统计失败：{e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, format!("{json}\n")).map_err(|e| format!("写入启动统计失败：{e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("保存启动统计失败：{e}"))?;
+    Ok(())
+}
+
 pub fn load_or_create(path: &Path) -> Result<ConfigFile, String> {
     if !path.exists() {
         let config = ConfigFile::default();
@@ -118,8 +150,7 @@ pub fn save(path: &Path, config: &ConfigFile) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
     }
-    let json =
-        serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败：{e}"))?;
+    let json = serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败：{e}"))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, format!("{json}\n")).map_err(|e| format!("写入配置失败：{e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("保存配置失败：{e}"))?;

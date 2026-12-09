@@ -56,6 +56,8 @@ function sample(
     iconPath: "",
     installed,
     iconDataUrl: letterIcon(letter, color),
+    launchCount: 0,
+    lastLaunched: 0,
   };
 }
 
@@ -106,13 +108,15 @@ export async function mockInvoke<T>(
 
     case "save_app": {
       const input = args?.app as AppEntry;
+      const existing = apps.find((app) => app.id === input.id);
       const next: AppView = {
         ...input,
         id: input.id || `mock-${Date.now()}`,
         installed: Boolean(input.exePath && input.exePath.length > 0),
         iconDataUrl:
-          apps.find((app) => app.id === input.id)?.iconDataUrl ??
-          letterIcon(input.name.slice(0, 1) || "?", "#1D4ED8"),
+          existing?.iconDataUrl ?? letterIcon(input.name.slice(0, 1) || "?", "#1D4ED8"),
+        launchCount: existing?.launchCount ?? 0,
+        lastLaunched: existing?.lastLaunched ?? 0,
       };
       const index = apps.findIndex((app) => app.id === next.id);
       if (index >= 0) {
@@ -143,6 +147,11 @@ export async function mockInvoke<T>(
       const app = apps.find((item) => item.id === id);
       if (!app) throw new Error("找不到该应用");
       if (!app.installed) throw new Error("应用尚未安装");
+      apps = apps.map((item) =>
+        item.id === id
+          ? { ...item, launchCount: item.launchCount + 1, lastLaunched: Date.now() }
+          : item,
+      );
       return undefined as T;
     }
 

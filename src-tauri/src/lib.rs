@@ -75,11 +75,18 @@ pub fn run() {
                 eprintln!("KeyDock 配置加载失败：{err}");
                 config::ConfigFile::default()
             });
+            let stats_path = home.join(".keydock").join("stats.json");
+            let stats = config::load_stats(&stats_path).unwrap_or_else(|err| {
+                eprintln!("KeyDock 启动统计加载失败：{err}");
+                config::StatsFile::new()
+            });
             let local_dir = app.path().app_local_data_dir()?;
 
             app.manage(state::AppState {
                 config_path,
                 config: Mutex::new(loaded),
+                stats_path,
+                stats: Mutex::new(stats),
                 active_hotkey: Mutex::new(None),
                 hotkey_warning: Mutex::new(None),
                 cancels: Mutex::new(HashMap::new()),
@@ -130,9 +137,7 @@ pub fn run() {
                         }
                     }
                     tauri::WindowEvent::Focused(false) => {
-                        if SUPPRESS_HIDE.load(Ordering::SeqCst)
-                            || window::recently_shown(900)
-                        {
+                        if SUPPRESS_HIDE.load(Ordering::SeqCst) || window::recently_shown(900) {
                             return;
                         }
                         let app = handle.app_handle();

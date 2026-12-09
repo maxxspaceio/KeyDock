@@ -11,7 +11,7 @@ use crate::apps::{self, AppView};
 use crate::config::{self, AppEntry, Settings};
 use crate::release::{self, ReleaseInfo};
 use crate::state::AppState;
-use crate::{SUPPRESS_HIDE, EXITING};
+use crate::{EXITING, SUPPRESS_HIDE};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,22 +63,24 @@ pub struct InstallResult {
 }
 
 fn build_view(state: &AppState) -> StateView {
-    let config = state
-        .config
+    let config = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+    let stats = state
+        .stats
         .lock()
-        .map(|c| c.clone())
+        .map(|stats| stats.clone())
         .unwrap_or_default();
     let apps = config
         .apps
         .iter()
-        .map(|app| AppView {
-            app: app.clone(),
-            installed: apps::is_installed(app),
-            icon_data_url: apps::icon_data_url(
-                app,
-                &state.icon_cache_dir,
-                &state.icon_memory,
-            ),
+        .map(|app| {
+            let stat = stats.get(&app.id).cloned().unwrap_or_default();
+            AppView {
+                app: app.clone(),
+                installed: apps::is_installed(app),
+                icon_data_url: apps::icon_data_url(app, &state.icon_cache_dir, &state.icon_memory),
+                launch_count: stat.count,
+                last_launched: stat.last_launched,
+            }
         })
         .collect();
     let active_hotkey = state.active_hotkey.lock().ok().and_then(|v| v.clone());
@@ -228,6 +230,17 @@ pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
         return Err("应用尚未安装".into());
     }
     apps::launch(&entry)?;
+    if let Ok(mut stats) = state.stats.lock() {
+        let stat = stats.entry(id).or_default();
+        stat.count = stat.count.saturating_add(1);
+        stat.last_launched = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        if let Err(err) = config::save_stats(&state.stats_path, &stats) {
+            eprintln!("KeyDock 启动统计保存失败：{err}");
+        }
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -364,9 +377,7 @@ async fn resolve_source(state: &AppState, entry: &AppEntry) -> Result<ReleaseInf
 }
 
 #[tauri::command]
-pub async fn check_environment(
-    state: State<'_, AppState>,
-) -> Result<Vec<EnvCheck>, String> {
+pub async fn check_environment(state: State<'_, AppState>) -> Result<Vec<EnvCheck>, String> {
     let mut checks = Vec::new();
 
     let network = state
@@ -458,7 +469,15 @@ pub async fn start_install(
     let entry = find_app(&state, &app_id)?;
     emit_progress(
         &app,
-        &progress(&app_id, "resolve", 0.0, 0, 0, "正在解析安装来源…", "running"),
+        &progress(
+            &app_id,
+            "resolve",
+            0.0,
+            0,
+            0,
+            "正在解析安装来源…",
+            "running",
+        ),
     );
 
     let info = match resolve_source(&state, &entry).await {
@@ -481,11 +500,7 @@ pub async fn start_install(
         }
 
         let _ = std::fs::create_dir_all(&state.downloads_dir);
-        let dest = release::destination_path(
-            &state.downloads_dir,
-            &app_id,
-            &info.asset_name,
-        );
+        let dest = release::destination_path(&state.downloads_dir, &app_id, &info.asset_name);
         let _ = std::fs::remove_file(&dest);
 
         emit_progress(
@@ -635,10 +650,7 @@ async fn download(
         .await
         .map_err(|e| format!("下载失败：{e}"))?;
     if !response.status().is_success() {
-        return Err(format!(
-            "下载失败：HTTP {}",
-            response.status().as_u16()
-        ));
+        return Err(format!("下载失败：HTTP {}", response.status().as_u16()));
     }
     let total = response.content_length().unwrap_or(expected_size);
     let mut file = std::fs::File::create(dest).map_err(|e| format!("创建下载文件失败：{e}"))?;
@@ -710,4 +722,3 @@ pub fn cancel_install(state: State<'_, AppState>, app_id: String) {
 pub fn preview_icon(path: String) -> Option<String> {
     crate::icon::custom_icon_data_url(std::path::Path::new(&path))
 }
-

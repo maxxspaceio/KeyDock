@@ -71,14 +71,21 @@ export function LauncherView({
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    return apps.filter((app) => {
-      if (filter === "installed" && !app.installed) return false;
-      if (filter === "uninstalled" && app.installed) return false;
-      if (filter === "dev" && app.category !== "dev") return false;
-      if (filter === "util" && app.category !== "util") return false;
-      if (!keyword) return true;
-      return matchesKeyword(app, keyword);
-    });
+    return apps
+      .filter((app) => {
+        if (filter === "installed" && !app.installed) return false;
+        if (filter === "uninstalled" && app.installed) return false;
+        if (filter === "dev" && app.category !== "dev") return false;
+        if (filter === "util" && app.category !== "util") return false;
+        if (!keyword) return true;
+        return matchesKeyword(app, keyword);
+      })
+      .sort(
+        (a, b) =>
+          b.launchCount - a.launchCount ||
+          b.lastLaunched - a.lastLaunched ||
+          a.name.localeCompare(b.name, "zh-CN"),
+      );
   }, [apps, filter, query]);
 
   useEffect(() => {

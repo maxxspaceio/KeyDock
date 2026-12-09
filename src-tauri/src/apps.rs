@@ -15,6 +15,8 @@ pub struct AppView {
     pub app: AppEntry,
     pub installed: bool,
     pub icon_data_url: Option<String>,
+    pub launch_count: u64,
+    pub last_launched: u64,
 }
 
 pub fn is_installed(app: &AppEntry) -> bool {

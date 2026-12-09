@@ -21,6 +21,8 @@ export interface AppEntry {
 export interface AppView extends AppEntry {
   installed: boolean;
   iconDataUrl: string | null;
+  launchCount: number;
+  lastLaunched: number;
 }
 
 export interface Settings {
