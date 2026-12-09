@@ -178,7 +178,11 @@ export function AppForm({
                 选择
               </button>
             </div>
-            <span className="field-hint">用于检测是否已安装，并作为启动入口</span>
+            <span className="field-hint">
+              {draft.installSource.kind !== "none"
+                ? "配置了安装来源时可留空，安装完成后自动检测并回填"
+                : "用于检测是否已安装，并作为启动入口"}
+            </span>
           </label>
 
           <div className="form-divider">

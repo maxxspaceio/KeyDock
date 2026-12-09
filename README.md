@@ -5,7 +5,7 @@
 
   **Windows 自研应用启动器 —— 全局快捷键呼出，统一启动与安装你的应用**
 
-  [![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](https://github.com/)
+  [![Version](https://img.shields.io/badge/version-0.0.2-blue.svg)](https://github.com/)
   [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg?logo=windows&logoColor=white)](https://github.com/)
   [![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8.svg?logo=tauri&logoColor=white)](https://tauri.app/)
   [![React](https://img.shields.io/badge/React-19-61DAFB.svg?logo=react&logoColor=black)](https://react.dev/)
@@ -35,7 +35,7 @@ KeyDock 是一个轻量的 Windows 应用启动器，把自己开发的应用集
 | 悬浮面板 | 无边框透明窗口，居中置顶，按内容自适应尺寸，不遮挡桌面点击 |
 | 应用管理 | 面板内可视化新增、编辑、删除应用，无需手写 JSON |
 | 状态识别 | 按 exe 路径自动识别「已安装 / 未安装」，已安装显示绿点 |
-| 一键安装 | 配置 GitHub Release 地址，自动挑选安装包、下载并运行安装程序 |
+| 一键安装 | 配置 GitHub Release 地址，自动挑选安装包、下载并运行安装程序；安装完成后自动检测安装位置并回填可执行文件路径 |
 | 图标提取 | 自动从 exe 提取图标并缓存，也支持自定义 PNG / ICO / JPG / SVG |
 | 键盘导航 | 方向键选择、Enter 启动、数字键快速启动、Esc 隐藏 |
 | 主题 | 浅色 / 深色 / 跟随系统 |
@@ -50,7 +50,7 @@ KeyDock 是一个轻量的 Windows 应用启动器，把自己开发的应用集
 
 ### 安装
 
-1. 运行安装包 `KeyDock_0.0.1_x64-setup.exe`（NSIS，当前用户安装，无需管理员权限）
+1. 运行安装包 `KeyDock_0.0.2_x64-setup.exe`（NSIS，当前用户安装，无需管理员权限）
 2. 首次启动会直接弹出启动面板，同时常驻系统托盘
 3. 点击面板右上角 **+** 新增应用，或进入「应用配置」批量管理
 
@@ -201,7 +201,7 @@ npm run tauri build
 
 ```text
 src-tauri/target/release/keydock.exe
-src-tauri/target/release/bundle/nsis/KeyDock_0.0.1_x64-setup.exe
+src-tauri/target/release/bundle/nsis/KeyDock_0.0.2_x64-setup.exe
 ```
 
 ## License

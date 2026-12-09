@@ -64,7 +64,7 @@ export interface EnvCheck {
 
 export interface InstallProgress {
   appId: string;
-  phase: "resolve" | "download" | "install" | "error" | "cancelled";
+  phase: "resolve" | "download" | "install" | "detect" | "error" | "cancelled";
   percent: number;
   received: number;
   total: number;

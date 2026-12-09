@@ -429,7 +429,7 @@ fn emit_progress(app: &AppHandle, payload: &InstallProgress) {
     let _ = app.emit("install-progress", payload.clone());
 }
 
-fn progress(
+pub(crate) fn progress(
     app_id: &str,
     phase: &str,
     percent: f64,
@@ -552,6 +552,11 @@ pub async fn start_install(
         ),
     );
 
+    // 安装前快照注册表卸载项与常见安装目录，供安装后自动检测可执行文件。
+    let before_entries = crate::detect::snapshot_entries();
+    let before_exes = crate::detect::snapshot_common_exes();
+    let started = std::time::SystemTime::now();
+
     if let Err(err) = apps::shell_open(&installer_path, None) {
         emit_progress(
             &app,
@@ -568,10 +573,29 @@ pub async fn start_install(
             100.0,
             0,
             0,
-            "安装程序已启动，完成安装后点击「重新检测」",
+            "安装程序已启动，正在自动检测安装位置…",
             "done",
         ),
     );
+
+    // 后台轮询检测安装位置，找到后自动回填 exePath 并通知前端。
+    let detect_app = app.clone();
+    let detect_id = app_id.clone();
+    let detect_name = entry.name.clone();
+    let detect_asset = info.asset_name.clone();
+    let detect_installer = installer_path.clone();
+    std::thread::spawn(move || {
+        crate::detect::detect_and_configure(
+            detect_app,
+            detect_id,
+            detect_name,
+            detect_asset,
+            detect_installer,
+            started,
+            before_entries,
+            before_exes,
+        );
+    });
 
     Ok(InstallResult {
         status: "launched".into(),

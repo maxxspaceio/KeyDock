@@ -1,6 +1,7 @@
 mod apps;
 mod commands;
 mod config;
+mod detect;
 mod hotkey;
 mod icon;
 mod release;

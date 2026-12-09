@@ -21,6 +21,9 @@ pub fn recently_shown(within_ms: u64) -> bool {
     last != 0 && now_ms().saturating_sub(last) < within_ms
 }
 
+/// 面板顶部固定在屏幕工作区高度的 1/4 处（可微调），水平居中。
+const TOP_RATIO: f64 = 0.15;
+
 pub fn center(window: &WebviewWindow) {
     let Ok(Some(monitor)) = window.current_monitor() else {
         return;
@@ -29,8 +32,11 @@ pub fn center(window: &WebviewWindow) {
     let Ok(size) = window.outer_size() else {
         return;
     };
-    let x = area.position.x + ((area.size.width as i32 - size.width as i32) / 2);
-    let y = area.position.y + ((area.size.height as i32 - size.height as i32) / 2);
+    let x = area.position.x + ((area.size.width as i32 - size.width as i32) / 2).max(0);
+    let desired_y = area.position.y + (area.size.height as f64 * TOP_RATIO) as i32;
+    // 面板过高时向上钳制，保证底部不越过工作区。
+    let max_y = area.position.y + area.size.height as i32 - size.height as i32 - 16;
+    let y = desired_y.min(max_y).max(area.position.y);
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 

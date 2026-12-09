@@ -16,6 +16,7 @@ const PHASE_LABELS: Record<InstallProgress["phase"], string> = {
   resolve: "解析安装来源",
   download: "下载安装包",
   install: "启动安装程序",
+  detect: "自动检测安装位置",
   error: "安装失败",
   cancelled: "已取消",
 };
@@ -133,6 +134,9 @@ export function InstallView({
         setInstalling(false);
         setLaunched(true);
         startPolling();
+      }
+      if (payload.phase === "detect" && payload.status === "done") {
+        notify("已自动配置可执行文件路径", "success");
       }
     }).then((unlisten) => {
       if (cancelled) unlisten();
