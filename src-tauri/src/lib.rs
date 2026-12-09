@@ -67,14 +67,14 @@ fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
                 let loaded = match config::load_or_create(&path) {
                     Ok(config) => config,
                     Err(err) => {
-                        eprintln!("KeyDock 配置热加载失败：{err}");
+                        tracing::error!("KeyDock 配置热加载失败：{err}");
                         continue;
                     }
                 };
                 let serialized = match serde_json::to_string(&loaded) {
                     Ok(value) => value,
                     Err(err) => {
-                        eprintln!("KeyDock 配置序列化失败：{err}");
+                        tracing::error!("KeyDock 配置序列化失败：{err}");
                         continue;
                     }
                 };
@@ -92,6 +92,7 @@ fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
                     Err(_) => false,
                 };
                 if changed {
+                    tracing::info!("检测到外部配置变更，已热加载");
                     let _ = handle.emit("config-changed", ());
                 }
             }
@@ -155,18 +156,30 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let home = app.path().home_dir()?;
+            let local_dir = app.path().app_local_data_dir()?;
+            let logs_dir = local_dir.join("logs");
+            let file_appender = tracing_appender::rolling::daily(&logs_dir, "keydock.log");
+            if let Err(err) = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(file_appender)
+                .try_init()
+            {
+                eprintln!("KeyDock 日志初始化失败：{err}");
+            }
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "KeyDock 启动");
+
             let config_path = home.join(".keydock").join("apps.config.json");
             let loaded = config::load_or_create(&config_path).unwrap_or_else(|err| {
-                eprintln!("KeyDock 配置加载失败：{err}");
+                tracing::error!("KeyDock 配置加载失败：{err}");
                 config::ConfigFile::default()
             });
             let auto_start = loaded.settings.auto_start;
             let stats_path = home.join(".keydock").join("stats.json");
             let stats = config::load_stats(&stats_path).unwrap_or_else(|err| {
-                eprintln!("KeyDock 启动统计加载失败：{err}");
+                tracing::error!("KeyDock 启动统计加载失败：{err}");
                 config::StatsFile::new()
             });
-            let local_dir = app.path().app_local_data_dir()?;
 
             app.manage(state::AppState {
                 config_path,
@@ -182,6 +195,7 @@ pub fn run() {
                     .expect("构建 HTTP 客户端失败"),
                 icon_cache_dir: local_dir.join("icons"),
                 downloads_dir: local_dir.join("downloads"),
+                logs_dir,
                 icon_memory: Mutex::new(HashMap::new()),
             });
 
@@ -193,11 +207,11 @@ pub fn run() {
                 auto_launch.disable()
             };
             if let Err(err) = auto_start_result {
-                eprintln!("KeyDock 开机自启动设置失败：{err}");
+                tracing::error!("KeyDock 开机自启动设置失败：{err}");
             }
 
             if let Err(err) = setup_config_watcher(app.handle()) {
-                eprintln!("KeyDock {err}");
+                tracing::error!("KeyDock {err}");
             }
 
             setup_tray(app)?;
@@ -211,6 +225,7 @@ pub fn run() {
 
             match hotkey::apply(app.handle(), &desired) {
                 Ok((active, warning)) => {
+                    tracing::info!(hotkey = %active, "全局快捷键已注册");
                     let state = app.state::<state::AppState>();
                     if let Ok(mut slot) = state.active_hotkey.lock() {
                         *slot = Some(active);
@@ -220,7 +235,7 @@ pub fn run() {
                     };
                 }
                 Err(err) => {
-                    eprintln!("KeyDock 快捷键注册失败：{err}");
+                    tracing::error!("KeyDock 快捷键注册失败：{err}");
                     let state = app.state::<state::AppState>();
                     if let Ok(mut slot) = state.hotkey_warning.lock() {
                         *slot = Some(err);
@@ -273,6 +288,7 @@ pub fn run() {
             commands::open_config,
             commands::open_config_folder,
             commands::open_downloads,
+            commands::open_logs,
             commands::pick_file,
             commands::export_config,
             commands::import_config,

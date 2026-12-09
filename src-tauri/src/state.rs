@@ -16,5 +16,6 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub icon_cache_dir: PathBuf,
     pub downloads_dir: PathBuf,
+    pub logs_dir: PathBuf,
     pub icon_memory: Mutex<HashMap<String, (u64, String)>>,
 }

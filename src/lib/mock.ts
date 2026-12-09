@@ -299,6 +299,7 @@ export async function mockInvoke<T>(
     case "open_config":
     case "open_config_folder":
     case "open_downloads":
+    case "open_logs":
       return undefined as T;
 
     default:

@@ -340,6 +340,13 @@ export function SettingsView({
                 打开配置目录
               </button>
               <button
+                className="btn btn-ghost"
+                onClick={() => call("open_logs").catch((e) => notify(errorMessage(e), "error"))}
+              >
+                <Icon name="folder" size={15} />
+                打开日志目录
+              </button>
+              <button
                 className="btn btn-ghost danger-text"
                 onClick={() => void call("quit_app").catch(() => undefined)}
               >

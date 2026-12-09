@@ -281,9 +281,10 @@ pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
             .map(|duration| duration.as_millis() as u64)
             .unwrap_or(0);
         if let Err(err) = config::save_stats(&state.stats_path, &stats) {
-            eprintln!("KeyDock 启动统计保存失败：{err}");
+            tracing::error!("KeyDock 启动统计保存失败：{err}");
         }
     }
+    tracing::info!(app_id = %entry.id, app_name = %entry.name, "应用启动成功");
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -335,6 +336,18 @@ pub fn open_downloads(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
             None::<&str>,
         )
         .map_err(|e| format!("打开下载目录失败：{e}"))
+}
+
+#[tauri::command]
+pub fn open_logs(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    std::fs::create_dir_all(&state.logs_dir).map_err(|e| format!("创建日志目录失败：{e}"))?;
+    app.opener()
+        .open_path(
+            state.logs_dir.to_string_lossy().to_string(),
+            None::<&str>,
+        )
+        .map_err(|e| format!("打开日志目录失败：{e}"))
 }
 
 #[tauri::command]
@@ -490,6 +503,7 @@ pub async fn import_config(
     }
 
     config::save(&state.config_path, &imported)?;
+    tracing::info!(path = %path, "配置导入成功");
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
     *guard = imported;
     drop(guard);
@@ -590,6 +604,7 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
     if !downloaded {
         return Err("更新下载已取消".into());
     }
+    tracing::info!(version = %info.version, installer = %dest.display(), "启动 KeyDock 更新安装器");
     apps::shell_open(&dest, None)?;
     EXITING.store(true, Ordering::SeqCst);
     app.exit(0);
