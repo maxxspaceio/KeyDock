@@ -19,6 +19,87 @@ use tauri::{Emitter, Manager};
 pub static SUPPRESS_HIDE: AtomicBool = AtomicBool::new(false);
 pub static EXITING: AtomicBool = AtomicBool::new(false);
 
+fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
+    use notify::{RecursiveMode, Watcher};
+
+    let path = app.state::<state::AppState>().config_path.clone();
+    let directory = path
+        .parent()
+        .map(|parent| parent.to_path_buf())
+        .ok_or_else(|| "配置路径没有父目录".to_string())?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut watcher = notify::recommended_watcher(
+        move |event: notify::Result<notify::Event>| {
+            let _ = sender.send(event);
+        },
+    )
+    .map_err(|e| format!("创建配置监听器失败：{e}"))?;
+    watcher
+        .watch(&directory, RecursiveMode::NonRecursive)
+        .map_err(|e| format!("监听配置目录失败：{e}"))?;
+
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("keydock-config-watch".into())
+        .spawn(move || {
+            // 监听器必须随接收线程存活，否则 drop 后会停止收到事件。
+            let _watcher = watcher;
+            while let Ok(event) = receiver.recv() {
+                let relevant = event
+                    .as_ref()
+                    .map(|event| {
+                        matches!(
+                            event.kind,
+                            notify::EventKind::Create(_)
+                                | notify::EventKind::Modify(_)
+                                | notify::EventKind::Remove(_)
+                        ) && event.paths.iter().any(|candidate| candidate == &path)
+                    })
+                    .unwrap_or(false);
+                if !relevant || !path.exists() {
+                    continue;
+                }
+
+                // 编辑器一次保存常产生多个事件，合并后读取最终内容。
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                while receiver.try_recv().is_ok() {}
+
+                let loaded = match config::load_or_create(&path) {
+                    Ok(config) => config,
+                    Err(err) => {
+                        eprintln!("KeyDock 配置热加载失败：{err}");
+                        continue;
+                    }
+                };
+                let serialized = match serde_json::to_string(&loaded) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        eprintln!("KeyDock 配置序列化失败：{err}");
+                        continue;
+                    }
+                };
+                let state = handle.state::<state::AppState>();
+                let changed = match state.config.lock() {
+                    Ok(mut current) => {
+                        let current_serialized = serde_json::to_string(&*current).ok();
+                        if current_serialized.as_deref() == Some(serialized.as_str()) {
+                            false
+                        } else {
+                            *current = loaded;
+                            true
+                        }
+                    }
+                    Err(_) => false,
+                };
+                if changed {
+                    let _ = handle.emit("config-changed", ());
+                }
+            }
+        })
+        .map_err(|e| format!("启动配置监听线程失败：{e}"))?;
+    Ok(())
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开 KeyDock", true, None::<&str>)?;
     let config_item = MenuItem::with_id(app, "config", "应用配置", true, None::<&str>)?;
@@ -98,6 +179,10 @@ pub fn run() {
                 downloads_dir: local_dir.join("downloads"),
                 icon_memory: Mutex::new(HashMap::new()),
             });
+
+            if let Err(err) = setup_config_watcher(app.handle()) {
+                eprintln!("KeyDock {err}");
+            }
 
             setup_tray(app)?;
 

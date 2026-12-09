@@ -59,6 +59,13 @@ export default function App() {
       else disposers.push(unlisten);
     });
 
+    void onEvent("config-changed", () => {
+      refresh().catch(() => undefined);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else disposers.push(unlisten);
+    });
+
     void onEvent<string>("navigate", (target) => {
       if (target === "config") setView({ kind: "config" });
       else if (target === "settings") setView({ kind: "settings" });
