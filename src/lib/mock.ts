@@ -76,6 +76,7 @@ let settings: Settings = {
   hideOnBlur: true,
   hotkeyNoticeDismissed: false,
   autoStart: false,
+  updateRepo: "maxxspace/keydock",
 };
 
 const configPath = "C:/Users/Administrator/.keydock/apps.config.json";
@@ -174,6 +175,16 @@ export async function mockInvoke<T>(
         isLocal: false,
       } satisfies ReleaseInfo as T;
     }
+
+    case "check_update":
+      return {
+        currentVersion: "0.0.2",
+        latestVersion: "0.0.2",
+        hasUpdate: false,
+        assetName: "KeyDock_0.0.2_x64-setup.exe",
+        size: 0,
+        pageUrl: "https://github.com/MaxxSpace/KeyDock/releases/latest",
+      } as T;
 
     case "check_environment": {
       return [
@@ -282,6 +293,7 @@ export async function mockInvoke<T>(
       return stateView() as T;
 
     case "fit_window":
+    case "install_update":
     case "hide_launcher":
     case "quit_app":
     case "open_config":

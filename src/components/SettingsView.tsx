@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call, errorMessage } from "../lib/api";
 import { eventToHotkey, hotkeyLabel, hotkeyTokens } from "../lib/keys";
 import { Icon } from "./Icon";
-import type { Settings, ThemeMode } from "../types";
+import type { Settings, ThemeMode, UpdateInfo } from "../types";
 import type { ToastMessage } from "./Toast";
 
 const THEMES: Array<{ value: ThemeMode; label: string }> = [
@@ -35,6 +35,9 @@ export function SettingsView({
 }) {
   const [recording, setRecording] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   const apply = useCallback(
     async (next: Settings, success?: string) => {
@@ -81,6 +84,29 @@ export function SettingsView({
       delete document.body.dataset.recording;
     };
   }, [apply, recording, settings]);
+
+  const checkUpdate = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await call<UpdateInfo>("check_update");
+      setUpdateInfo(info);
+      if (!info.hasUpdate) notify("当前已是最新版本", "success");
+    } catch (error) {
+      notify(errorMessage(error), "error");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [notify]);
+
+  const installUpdate = useCallback(async () => {
+    setInstallingUpdate(true);
+    try {
+      await call("install_update");
+    } catch (error) {
+      notify(errorMessage(error), "error");
+      setInstallingUpdate(false);
+    }
+  }, [notify]);
 
   const tokens = hotkeyTokens(activeHotkey ?? settings.hotkey);
 
@@ -214,6 +240,53 @@ export function SettingsView({
             >
               <span className="switch-thumb" />
             </button>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="section-head">
+            <h2>软件更新</h2>
+            <span className="section-note mono">当前 v{version}</span>
+          </div>
+          <div className="field">
+            <span className="field-label">GitHub 更新仓库</span>
+            <input
+              key={settings.updateRepo}
+              className="mono"
+              defaultValue={settings.updateRepo}
+              placeholder="owner/repository"
+              onBlur={(event) => {
+                const updateRepo = event.target.value.trim();
+                if (updateRepo !== settings.updateRepo) {
+                  void apply({ ...settings, updateRepo }, "更新仓库已保存");
+                }
+              }}
+            />
+          </div>
+          {updateInfo && (
+            <p className="settings-hint">
+              最新版本 v{updateInfo.latestVersion.replace(/^v/i, "")} · {updateInfo.assetName}
+            </p>
+          )}
+          <div className="about-actions">
+            <button
+              className="btn btn-ghost"
+              disabled={checkingUpdate || installingUpdate}
+              onClick={() => void checkUpdate()}
+            >
+              <Icon name="refresh" size={15} />
+              {checkingUpdate ? "检查中…" : "检查更新"}
+            </button>
+            {updateInfo?.hasUpdate && (
+              <button
+                className="btn btn-primary"
+                disabled={installingUpdate}
+                onClick={() => void installUpdate()}
+              >
+                <Icon name="download" size={15} />
+                {installingUpdate ? "正在下载并安装…" : "下载并安装"}
+              </button>
+            )}
           </div>
         </section>
 

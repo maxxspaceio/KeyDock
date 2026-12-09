@@ -62,6 +62,17 @@ pub struct InstallResult {
     pub version: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub asset_name: String,
+    pub size: u64,
+    pub page_url: String,
+}
+
 fn build_view(state: &AppState) -> StateView {
     let config = state.config.lock().map(|c| c.clone()).unwrap_or_default();
     let stats = state
@@ -167,6 +178,16 @@ pub fn update_settings(
     }
     if !matches!(next.theme.as_str(), "system" | "light" | "dark") {
         next.theme = "system".into();
+    }
+    next.update_repo = next.update_repo.trim().to_string();
+    if next.update_repo.is_empty() {
+        return Err("更新仓库不能为空".into());
+    }
+    if !matches!(
+        release::parse_github_ref(&next.update_repo)?,
+        release::GitHubRef::Repo { .. }
+    ) {
+        return Err("更新仓库必须是 GitHub 仓库地址".into());
     }
 
     let current = state
@@ -428,6 +449,16 @@ pub async fn import_config(
     if !matches!(imported.settings.theme.as_str(), "system" | "light" | "dark") {
         imported.settings.theme = "system".into();
     }
+    imported.settings.update_repo = imported.settings.update_repo.trim().to_string();
+    if imported.settings.update_repo.is_empty() {
+        return Err("导入配置的更新仓库不能为空".into());
+    }
+    if !matches!(
+        release::parse_github_ref(&imported.settings.update_repo)?,
+        release::GitHubRef::Repo { .. }
+    ) {
+        return Err("更新仓库必须是 GitHub 仓库地址".into());
+    }
 
     let current = state
         .config
@@ -503,6 +534,66 @@ async fn resolve_source(state: &AppState, entry: &AppEntry) -> Result<ReleaseInf
         }
         _ => Err("尚未配置安装来源，请先在应用配置里填写 GitHub Release 地址".into()),
     }
+}
+
+async fn resolve_update(state: &AppState) -> Result<(ReleaseInfo, bool), String> {
+    let repo = state
+        .config
+        .lock()
+        .map_err(|_| "配置被锁定".to_string())?
+        .settings
+        .update_repo
+        .clone();
+    let reference = release::parse_github_ref(&repo)?;
+    if !matches!(&reference, release::GitHubRef::Repo { .. }) {
+        return Err("更新仓库必须是 GitHub 仓库地址".into());
+    }
+    let info = release::resolve_github(&state.http, &reference).await?;
+    if info.version.trim().is_empty() {
+        return Err("最新 Release 缺少版本号".into());
+    }
+    let has_update = release::is_newer_version(&info.version, env!("CARGO_PKG_VERSION"));
+    Ok((info, has_update))
+}
+
+#[tauri::command]
+pub async fn check_update(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    let (info, has_update) = resolve_update(&state).await?;
+    Ok(UpdateInfo {
+        current_version: env!("CARGO_PKG_VERSION").into(),
+        latest_version: info.version,
+        has_update,
+        asset_name: info.asset_name,
+        size: info.size,
+        page_url: info.page_url,
+    })
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (info, has_update) = resolve_update(&state).await?;
+    if !has_update {
+        return Err("当前已是最新版本".into());
+    }
+    std::fs::create_dir_all(&state.downloads_dir).map_err(|e| format!("创建下载目录失败：{e}"))?;
+    let dest = release::destination_path(&state.downloads_dir, "keydock-update", &info.asset_name);
+    let downloaded = download(
+        &app,
+        state.http.clone(),
+        "keydock-update",
+        &info.download_url,
+        &dest,
+        info.size,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    )
+    .await?;
+    if !downloaded {
+        return Err("更新下载已取消".into());
+    }
+    apps::shell_open(&dest, None)?;
+    EXITING.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]

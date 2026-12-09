@@ -287,6 +287,18 @@ pub fn resolve_direct_url(url: &str) -> ReleaseInfo {
     }
 }
 
+pub fn is_newer_version(candidate: &str, current: &str) -> bool {
+    let candidate = candidate.trim().trim_start_matches(['v', 'V']);
+    let current = current.trim().trim_start_matches(['v', 'V']);
+    match (
+        semver::Version::parse(candidate),
+        semver::Version::parse(current),
+    ) {
+        (Ok(candidate), Ok(current)) => candidate > current,
+        _ => candidate != current,
+    }
+}
+
 pub fn sanitize_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -381,6 +393,14 @@ mod tests {
         assert!(x64 > arm);
         assert!(x64 > portable);
         assert!(score_asset("MyApp-1.0.zip").is_none());
+    }
+
+    #[test]
+    fn compares_release_versions() {
+        assert!(is_newer_version("v0.0.3", "0.0.2"));
+        assert!(is_newer_version("0.1.0", "0.0.9"));
+        assert!(!is_newer_version("v0.0.2", "0.0.2"));
+        assert!(!is_newer_version("0.0.1", "0.0.2"));
     }
 
     #[test]

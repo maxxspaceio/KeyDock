@@ -64,6 +64,8 @@ pub struct Settings {
     /// 是否永久关闭快捷键回退提示；修改快捷键时重置。
     pub hotkey_notice_dismissed: bool,
     pub auto_start: bool,
+    /// 检查 KeyDock 新版本的 GitHub 仓库。
+    pub update_repo: String,
 }
 
 impl Default for Settings {
@@ -74,6 +76,7 @@ impl Default for Settings {
             hide_on_blur: true,
             hotkey_notice_dismissed: false,
             auto_start: false,
+            update_repo: "maxxspace/keydock".into(),
         }
     }
 }

@@ -31,6 +31,7 @@ export interface Settings {
   hideOnBlur: boolean;
   hotkeyNoticeDismissed: boolean;
   autoStart: boolean;
+  updateRepo: string;
 }
 
 export interface StateView {
@@ -57,6 +58,15 @@ export interface ReleaseInfo {
   downloadUrl: string;
   pageUrl: string;
   isLocal: boolean;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  assetName: string;
+  size: number;
+  pageUrl: string;
 }
 
 export interface EnvCheck {
