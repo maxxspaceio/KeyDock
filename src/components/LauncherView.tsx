@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { pinyin } from "pinyin-pro";
 
 import { Icon } from "./Icon";
 import type { AppView } from "../types";
@@ -13,6 +14,33 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "dev", label: "开发工具" },
   { value: "util", label: "实用工具" },
 ];
+
+function isSubsequence(keyword: string, value: string): boolean {
+  let index = 0;
+  for (const char of value) {
+    if (char === keyword[index]) index += 1;
+    if (index === keyword.length) return true;
+  }
+  return false;
+}
+
+function matchesKeyword(app: AppView, keyword: string): boolean {
+  const fields = [app.name, app.description, app.exePath, CATEGORY_LABELS[app.category] ?? ""];
+  return fields.some((field) => {
+    const value = field.toLowerCase();
+    if (value.includes(keyword) || isSubsequence(keyword, value)) return true;
+
+    const options = { toneType: "none", separator: "", nonZh: "consecutive" } as const;
+    const fullPinyin = pinyin(field, options).toLowerCase();
+    const initials = pinyin(field, { ...options, pattern: "first" }).toLowerCase();
+    return (
+      fullPinyin.includes(keyword) ||
+      initials.includes(keyword) ||
+      isSubsequence(keyword, fullPinyin) ||
+      isSubsequence(keyword, initials)
+    );
+  });
+}
 
 export function LauncherView({
   apps,
@@ -49,10 +77,7 @@ export function LauncherView({
       if (filter === "dev" && app.category !== "dev") return false;
       if (filter === "util" && app.category !== "util") return false;
       if (!keyword) return true;
-      return [app.name, app.description, app.exePath, CATEGORY_LABELS[app.category] ?? ""]
-        .join(" ")
-        .toLowerCase()
-        .includes(keyword);
+      return matchesKeyword(app, keyword);
     });
   }, [apps, filter, query]);
 
@@ -118,7 +143,7 @@ export function LauncherView({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="输入应用名启动或安装…"
+            placeholder="输入名称、拼音或首字母…"
             aria-label="搜索应用"
             spellCheck={false}
           />
