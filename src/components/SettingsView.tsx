@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { call, errorMessage } from "../lib/api";
+import { call, errorMessage, onEvent } from "../lib/api";
 import { eventToHotkey, hotkeyLabel, hotkeyTokens } from "../lib/keys";
 import { Icon } from "./Icon";
-import type { Settings, ThemeMode, UpdateInfo } from "../types";
+import type { InstallProgress, Settings, ThemeMode, UpdateInfo } from "../types";
 import type { ToastMessage } from "./Toast";
 
 const THEMES: Array<{ value: ThemeMode; label: string }> = [
@@ -38,6 +38,7 @@ export function SettingsView({
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<InstallProgress | null>(null);
 
   const apply = useCallback(
     async (next: Settings, success?: string) => {
@@ -85,8 +86,28 @@ export function SettingsView({
     };
   }, [apply, recording, settings]);
 
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onEvent<InstallProgress>("install-progress", (payload) => {
+      if (payload.appId !== "keydock-update") return;
+      setUpdateProgress(payload);
+      if (payload.status === "error" || payload.status === "cancelled") {
+        setInstallingUpdate(false);
+      }
+    }).then((dispose) => {
+      if (disposed) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const checkUpdate = useCallback(async () => {
     setCheckingUpdate(true);
+    setUpdateProgress(null);
     try {
       const info = await call<UpdateInfo>("check_update");
       setUpdateInfo(info);
@@ -99,14 +120,33 @@ export function SettingsView({
   }, [notify]);
 
   const installUpdate = useCallback(async () => {
+    if (!updateInfo?.hasUpdate) return;
+    let allowUnverified = false;
+    if (!updateInfo.sha256Available) {
+      allowUnverified = window.confirm(
+        "该 Release 未提供 SHA-256 校验文件，无法验证安装包完整性。确定仍要下载并安装吗？",
+      );
+      if (!allowUnverified) return;
+    }
+
     setInstallingUpdate(true);
+    setUpdateProgress({
+      appId: "keydock-update",
+      phase: "download",
+      percent: 0,
+      received: 0,
+      total: updateInfo.size,
+      detail: "正在解析更新下载地址…",
+      status: "running",
+    });
     try {
-      await call("install_update");
+      await call("install_update", { allowUnverified });
+      setInstallingUpdate(false);
     } catch (error) {
       notify(errorMessage(error), "error");
       setInstallingUpdate(false);
     }
-  }, [notify]);
+  }, [notify, updateInfo]);
 
   const tokens = hotkeyTokens(activeHotkey ?? settings.hotkey);
 
@@ -265,7 +305,8 @@ export function SettingsView({
           </div>
           {updateInfo && (
             <p className="settings-hint">
-              最新版本 v{updateInfo.latestVersion.replace(/^v/i, "")} · {updateInfo.assetName}
+              最新版本 v{updateInfo.latestVersion.replace(/^v/i, "")} · {updateInfo.assetName} ·{" "}
+              {updateInfo.sha256Available ? "提供 SHA-256 校验" : "未提供 SHA-256 校验"}
             </p>
           )}
           <div className="about-actions">
@@ -277,17 +318,44 @@ export function SettingsView({
               <Icon name="refresh" size={15} />
               {checkingUpdate ? "检查中…" : "检查更新"}
             </button>
-            {updateInfo?.hasUpdate && (
-              <button
-                className="btn btn-primary"
-                disabled={installingUpdate}
-                onClick={() => void installUpdate()}
-              >
+            {updateInfo?.hasUpdate && !installingUpdate && (
+              <button className="btn btn-primary" onClick={() => void installUpdate()}>
                 <Icon name="download" size={15} />
-                {installingUpdate ? "正在下载并安装…" : "下载并安装"}
+                下载并安装
+              </button>
+            )}
+            {installingUpdate && (
+              <button
+                className="btn btn-ghost"
+                onClick={() =>
+                  void call("cancel_install", { appId: "keydock-update" }).catch((error) =>
+                    notify(errorMessage(error), "error"),
+                  )
+                }
+              >
+                <Icon name="close" size={15} />
+                取消下载
               </button>
             )}
           </div>
+          {updateProgress && (
+            <div
+              className={`progress-card ${
+                installingUpdate && updateProgress.percent === 0 ? "is-indeterminate" : ""
+              }`}
+            >
+              <div className="progress-head">
+                <span className="progress-detail">{updateProgress.detail}</span>
+                <span className="progress-percent">{Math.round(updateProgress.percent)}%</span>
+              </div>
+              <div className="progress-track">
+                <div
+                  className="progress-fill"
+                  style={{ width: `${updateProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
         </section>
 
         <section className="settings-section">

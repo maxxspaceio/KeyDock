@@ -71,6 +71,7 @@ pub struct UpdateInfo {
     pub asset_name: String,
     pub size: u64,
     pub page_url: String,
+    pub sha256_available: bool,
 }
 
 fn build_view(state: &AppState) -> StateView {
@@ -604,36 +605,99 @@ pub async fn check_update(state: State<'_, AppState>) -> Result<UpdateInfo, Stri
         asset_name: info.asset_name,
         size: info.size,
         page_url: info.page_url,
+        sha256_available: info.sha256_url.is_some(),
     })
 }
 
-#[tauri::command]
-pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (info, has_update) = resolve_update(&state).await?;
+async fn install_update_inner(
+    app: &AppHandle,
+    state: &AppState,
+    allow_unverified: bool,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<bool, String> {
+    let (info, has_update) = resolve_update(state).await?;
     if !has_update {
         return Err("当前已是最新版本".into());
     }
+    if info.sha256_url.is_none() {
+        if !allow_unverified {
+            return Err("该 Release 未提供 SHA-256 校验文件，必须明确确认后才能继续".into());
+        }
+        tracing::warn!("用户确认继续安装未提供 SHA-256 校验文件的更新");
+    }
+
     std::fs::create_dir_all(&state.downloads_dir).map_err(|e| format!("创建下载目录失败：{e}"))?;
     let dest = release::destination_path(&state.downloads_dir, "keydock-update", &info.asset_name);
     let downloaded = download(
-        &app,
+        app,
         state.http.clone(),
         "keydock-update",
         &info.download_url,
         &dest,
         info.size,
         info.sha256_url.as_deref(),
-        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        cancel,
     )
     .await?;
     if !downloaded {
-        return Err("更新下载已取消".into());
+        emit_progress(
+            app,
+            &progress(
+                "keydock-update",
+                "download",
+                0.0,
+                0,
+                info.size,
+                "更新下载已取消",
+                "cancelled",
+            ),
+        );
+        return Ok(false);
     }
     tracing::info!(version = %info.version, installer = %dest.display(), "启动 KeyDock 更新安装器");
     apps::shell_open(&dest, None)?;
     EXITING.store(true, Ordering::SeqCst);
     app.exit(0);
-    Ok(())
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    allow_unverified: bool,
+) -> Result<(), String> {
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut map = state.cancels.lock().map_err(|_| "下载状态被锁定".to_string())?;
+        if map.contains_key("keydock-update") {
+            return Err("已有更新下载正在进行".into());
+        }
+        map.insert("keydock-update".into(), cancel.clone());
+    }
+
+    let result = install_update_inner(&app, &state, allow_unverified, cancel).await;
+    if let Ok(mut map) = state.cancels.lock() {
+        map.remove("keydock-update");
+    }
+    match result {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            emit_progress(
+                &app,
+                &progress(
+                    "keydock-update",
+                    "download",
+                    0.0,
+                    0,
+                    0,
+                    err.clone(),
+                    "error",
+                ),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]

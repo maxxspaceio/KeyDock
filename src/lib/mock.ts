@@ -185,6 +185,7 @@ export async function mockInvoke<T>(
         assetName: "KeyDock_0.0.2_x64-setup.exe",
         size: 0,
         pageUrl: "https://github.com/MaxxSpace/KeyDock/releases/latest",
+        sha256Available: true,
       } as T;
 
     case "check_environment": {

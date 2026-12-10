@@ -68,6 +68,7 @@ export interface UpdateInfo {
   assetName: string;
   size: number;
   pageUrl: string;
+  sha256Available: boolean;
 }
 
 export interface EnvCheck {
