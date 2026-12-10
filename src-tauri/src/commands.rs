@@ -959,6 +959,31 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
+fn verify_sha256_file(path: &std::path::Path, expected: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path).map_err(|e| format!("读取安装包失败：{e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| format!("读取安装包失败：{e}"))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected {
+        let _ = std::fs::remove_file(path);
+        return Err(format!(
+            "SHA-256 校验失败：期望 {expected}，实际 {actual}"
+        ));
+    }
+    tracing::info!("安装包 SHA-256 校验通过");
+    Ok(())
+}
+
 async fn verify_sha256(
     client: &reqwest::Client,
     url: &str,
@@ -984,31 +1009,9 @@ async fn verify_sha256(
         .ok_or_else(|| "SHA-256 校验文件格式无效".to_string())?;
 
     let path = path.to_path_buf();
-    let actual = tauri::async_runtime::spawn_blocking(move || {
-        use sha2::{Digest, Sha256};
-        use std::io::Read;
-
-        let mut file = std::fs::File::open(path).map_err(|e| format!("读取安装包失败：{e}"))?;
-        let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer).map_err(|e| format!("读取安装包失败：{e}"))?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
-        Ok::<String, String>(format!("{:x}", hasher.finalize()))
-    })
-    .await
-    .map_err(|e| format!("SHA-256 校验任务失败：{e}"))??;
-
-    if actual != expected {
-        return Err(format!(
-            "SHA-256 校验失败：期望 {expected}，实际 {actual}"
-        ));
-    }
-    tracing::info!("安装包 SHA-256 校验通过");
+    tauri::async_runtime::spawn_blocking(move || verify_sha256_file(&path, &expected))
+        .await
+        .map_err(|e| format!("SHA-256 校验任务失败：{e}"))??;
     Ok(())
 }
 
@@ -1118,4 +1121,35 @@ pub fn cancel_install(state: State<'_, AppState>, app_id: String) {
 #[tauri::command]
 pub fn preview_icon(path: String) -> Option<String> {
     crate::icon::custom_icon_data_url(std::path::Path::new(&path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_sha256_file;
+
+    fn temp_file() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("keydock-sha-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn accepts_matching_sha256() {
+        let path = temp_file();
+        std::fs::write(&path, b"abc").unwrap();
+        assert!(verify_sha256_file(
+            &path,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        )
+        .is_ok());
+        assert!(path.exists());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn removes_download_when_sha256_mismatches() {
+        let path = temp_file();
+        std::fs::write(&path, b"abc").unwrap();
+        let error = verify_sha256_file(&path, &"0".repeat(64)).unwrap_err();
+        assert!(error.contains("SHA-256 校验失败"));
+        assert!(!path.exists());
+    }
 }

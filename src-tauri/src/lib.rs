@@ -387,3 +387,26 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running KeyDock");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::cleanup_old_logs;
+
+    #[test]
+    fn cleans_only_expired_keydock_logs() {
+        let directory = std::env::temp_dir().join(format!("keydock-logs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let log = directory.join("keydock.log.2020-01-01");
+        let other = directory.join("other.log");
+        std::fs::write(&log, b"old").unwrap();
+        std::fs::write(&other, b"keep").unwrap();
+
+        cleanup_old_logs(&directory, std::time::Duration::from_secs(3600));
+        assert!(log.exists());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        cleanup_old_logs(&directory, std::time::Duration::ZERO);
+        assert!(!log.exists());
+        assert!(other.exists());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

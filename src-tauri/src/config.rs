@@ -247,3 +247,67 @@ pub fn save(path: &Path, config: &ConfigFile) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("保存配置失败：{e}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> PathBuf {
+        std::env::temp_dir()
+            .join(format!("keydock-config-test-{}", uuid::Uuid::new_v4()))
+            .join(name)
+    }
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry {
+            id: id.into(),
+            name: name.into(),
+            ..AppEntry::default()
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_app_ids() {
+        let mut config = ConfigFile::default();
+        config.apps = vec![app("same", "One"), app("same", "Two")];
+        assert!(validate(&config).unwrap_err().contains("应用 ID 重复"));
+    }
+
+    #[test]
+    fn rejects_unknown_install_sources() {
+        let mut config = ConfigFile::default();
+        let mut entry = app("one", "One");
+        entry.install_source.kind = "unknown".into();
+        config.apps.push(entry);
+        assert!(validate(&config).unwrap_err().contains("安装来源类型无效"));
+    }
+
+    #[test]
+    fn persists_launch_stats() {
+        let path = temp_path("stats.json");
+        let mut stats = StatsFile::new();
+        stats.insert(
+            "app-1".into(),
+            LaunchStat {
+                count: 3,
+                last_launched: 123456,
+            },
+        );
+        save_stats(&path, &stats).unwrap();
+        let loaded = load_stats(&path).unwrap();
+        assert_eq!(loaded["app-1"].count, 3);
+        assert_eq!(loaded["app-1"].last_launched, 123456);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn creates_a_restorable_config_backup() {
+        let path = temp_path("apps.config.json");
+        let mut config = ConfigFile::default();
+        config.apps.push(app("one", "KeyDock"));
+        let backup_path = backup(&path, &config).unwrap();
+        let restored = load_or_create(&backup_path).unwrap();
+        assert_eq!(restored.apps[0].name, "KeyDock");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}
