@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { pinyin } from "pinyin-pro";
-
 import { Icon } from "./Icon";
-import type { AppView } from "../types";
-import { CATEGORY_LABELS } from "../types";
+import { buildSearchIndex, scoreApp, type SearchDocument } from "../lib/search";
+import { CATEGORY_LABELS, type AppView } from "../types";
 
 type Filter = "all" | "installed" | "uninstalled" | "dev" | "util";
 
@@ -14,33 +12,6 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "dev", label: "开发工具" },
   { value: "util", label: "实用工具" },
 ];
-
-function isSubsequence(keyword: string, value: string): boolean {
-  let index = 0;
-  for (const char of value) {
-    if (char === keyword[index]) index += 1;
-    if (index === keyword.length) return true;
-  }
-  return false;
-}
-
-function matchesKeyword(app: AppView, keyword: string): boolean {
-  const fields = [app.name, app.description, app.exePath, CATEGORY_LABELS[app.category] ?? ""];
-  return fields.some((field) => {
-    const value = field.toLowerCase();
-    if (value.includes(keyword) || isSubsequence(keyword, value)) return true;
-
-    const options = { toneType: "none", separator: "", nonZh: "consecutive" } as const;
-    const fullPinyin = pinyin(field, options).toLowerCase();
-    const initials = pinyin(field, { ...options, pattern: "first" }).toLowerCase();
-    return (
-      fullPinyin.includes(keyword) ||
-      initials.includes(keyword) ||
-      isSubsequence(keyword, fullPinyin) ||
-      isSubsequence(keyword, initials)
-    );
-  });
-}
 
 export function LauncherView({
   apps,
@@ -68,8 +39,24 @@ export function LauncherView({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState(0);
+  const [searchIndex, setSearchIndex] = useState<Map<string, SearchDocument>>(new Map());
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!query.trim()) return;
+    let cancelled = false;
+    void buildSearchIndex(apps)
+      .then((index) => {
+        if (!cancelled) setSearchIndex(index);
+      })
+      .catch(() => {
+        if (!cancelled) setSearchIndex(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apps, query]);
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -79,20 +66,23 @@ export function LauncherView({
         if (filter === "uninstalled" && app.installed) return false;
         if (filter === "dev" && app.category !== "dev") return false;
         if (filter === "util" && app.category !== "util") return false;
-        if (!keyword) return true;
-        return matchesKeyword(app, keyword);
+        return true;
       })
+      .map((app) => ({ app, score: scoreApp(app, searchIndex.get(app.id), keyword) }))
+      .filter(({ score }) => !keyword || score !== null)
       .sort(
         (a, b) =>
-          b.launchCount - a.launchCount ||
-          b.lastLaunched - a.lastLaunched ||
-          a.name.localeCompare(b.name, "zh-CN"),
-      );
-  }, [apps, filter, query]);
+          (keyword ? (b.score ?? 0) - (a.score ?? 0) : 0) ||
+          b.app.launchCount - a.app.launchCount ||
+          b.app.lastLaunched - a.app.lastLaunched ||
+          a.app.name.localeCompare(b.app.name, "zh-CN"),
+      )
+      .map(({ app }) => app);
+  }, [apps, filter, query, searchIndex]);
 
   useEffect(() => {
     setSelected(0);
-  }, [query, filter]);
+  }, [query, filter, searchIndex]);
 
   useEffect(() => {
     setSelected((index) => Math.min(index, Math.max(filtered.length - 1, 0)));
