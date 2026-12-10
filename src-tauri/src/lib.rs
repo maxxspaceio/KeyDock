@@ -19,6 +19,66 @@ use tauri::{Emitter, Manager};
 pub static SUPPRESS_HIDE: AtomicBool = AtomicBool::new(false);
 pub static EXITING: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn cleanup_old_logs(directory: &std::path::Path, retention: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path.is_file()
+            || !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("keydock.log")
+        {
+            continue;
+        }
+        let expired = entry
+            .metadata()
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .map(|age| age > retention)
+            .unwrap_or(false);
+        if expired {
+            match std::fs::remove_file(&path) {
+                Ok(_) => tracing::info!(path = %path.display(), "已清理过期日志"),
+                Err(err) => tracing::warn!(path = %path.display(), "清理过期日志失败：{err}"),
+            }
+        }
+    }
+}
+
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|panic_info| {
+        let message = panic_info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| {
+                panic_info
+                    .payload()
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+            })
+            .unwrap_or("未知 panic");
+        let location = panic_info
+            .location()
+            .map(|location| {
+                format!(
+                    "{}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                )
+            })
+            .unwrap_or_else(|| "未知位置".into());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(%location, %backtrace, "KeyDock 未处理 panic：{message}");
+    }));
+}
+
 fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
     use notify::{RecursiveMode, Watcher};
 
@@ -185,6 +245,11 @@ pub fn run() {
             {
                 eprintln!("KeyDock 日志初始化失败：{err}");
             }
+            install_panic_hook();
+            cleanup_old_logs(
+                &logs_dir,
+                std::time::Duration::from_secs(14 * 24 * 60 * 60),
+            );
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "KeyDock 启动");
 
             let config_path = home.join(".keydock").join("apps.config.json");
