@@ -30,7 +30,7 @@ export function SettingsView({
   version: string;
   onBack: () => void;
   onChange: (settings: Settings) => Promise<void>;
-  onImport: () => Promise<void>;
+  onImport: (mode: "overwrite" | "merge") => Promise<void>;
   notify: (message: string, type?: ToastMessage["type"]) => void;
 }) {
   const [recording, setRecording] = useState(false);
@@ -325,10 +325,23 @@ export function SettingsView({
               </button>
               <button
                 className="btn btn-ghost"
-                onClick={() => void onImport().catch((e) => notify(errorMessage(e), "error"))}
+                onClick={() =>
+                  void onImport("overwrite").catch((e) => notify(errorMessage(e), "error"))
+                }
+                title="替换全部应用和设置，并自动备份当前配置"
               >
                 <Icon name="install" size={15} />
-                导入配置
+                覆盖导入
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={() =>
+                  void onImport("merge").catch((e) => notify(errorMessage(e), "error"))
+                }
+                title="按应用 ID 合并应用，保留当前设置"
+              >
+                <Icon name="plus" size={15} />
+                合并导入
               </button>
               <button
                 className="btn btn-ghost"

@@ -480,53 +480,56 @@ pub async fn export_config(
 pub async fn import_config(
     app: AppHandle,
     state: State<'_, AppState>,
+    mode: String,
 ) -> Result<Option<StateView>, String> {
+    if !matches!(mode.as_str(), "overwrite" | "merge") {
+        return Err("导入模式无效".into());
+    }
     let Some(path) = pick_file(app.clone(), "config".into()).await? else {
         return Ok(None);
     };
     let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取导入配置失败：{e}"))?;
     let mut imported = config::parse(&raw)?;
-    if imported.version != config::CONFIG_VERSION {
-        return Err(format!(
-            "不支持的配置版本：{}（当前支持版本 {}）",
-            imported.version,
-            config::CONFIG_VERSION
-        ));
-    }
     imported.settings.hotkey = imported.settings.hotkey.trim().to_string();
-    if imported.settings.hotkey.is_empty() {
-        return Err("导入配置的快捷键不能为空".into());
-    }
-    if !matches!(imported.settings.theme.as_str(), "system" | "light" | "dark") {
-        imported.settings.theme = "system".into();
-    }
     imported.settings.update_repo = imported.settings.update_repo.trim().to_string();
-    if imported.settings.update_repo.is_empty() {
-        return Err("导入配置的更新仓库不能为空".into());
-    }
-    if !matches!(
-        release::parse_github_ref(&imported.settings.update_repo)?,
-        release::GitHubRef::Repo { .. }
-    ) {
-        return Err("更新仓库必须是 GitHub 仓库地址".into());
-    }
+    config::validate(&imported)?;
 
     let current = state
         .config
         .lock()
         .map_err(|_| "配置被锁定".to_string())?
-        .settings
         .clone();
-    if current.hotkey != imported.settings.hotkey {
-        imported.settings.hotkey_notice_dismissed = false;
+    let overwrite = mode == "overwrite";
+    let mut next = if overwrite {
+        imported
+    } else {
+        let mut merged = current.clone();
+        for app in imported.apps {
+            if let Some(existing) = merged.apps.iter_mut().find(|item| item.id == app.id) {
+                *existing = app;
+            } else {
+                merged.apps.push(app);
+            }
+        }
+        merged
+    };
+    if current.settings.hotkey != next.settings.hotkey {
+        next.settings.hotkey_notice_dismissed = false;
     }
+    config::validate(&next)?;
 
-    apply_runtime_settings(&app, &state, &current, &imported.settings, true)?;
-
-    config::save(&state.config_path, &imported)?;
-    tracing::info!(path = %path, "配置导入成功");
+    let backup_path = config::backup(&state.config_path, &current)?;
+    apply_runtime_settings(
+        &app,
+        &state,
+        &current.settings,
+        &next.settings,
+        overwrite,
+    )?;
+    config::save(&state.config_path, &next)?;
+    tracing::info!(path = %path, backup = %backup_path.display(), mode = %mode, "配置导入成功");
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
-    *guard = imported;
+    *guard = next;
     drop(guard);
     Ok(Some(build_view(&state)))
 }

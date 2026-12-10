@@ -189,13 +189,21 @@ export default function App() {
     [],
   );
 
-  const handleImport = useCallback(async () => {
-    const next = await call<StateView | null>("import_config");
-    if (next) {
-      setState(next);
-      notify("配置导入成功，快捷键已重新注册", "success");
-    }
-  }, [notify]);
+  const handleImport = useCallback(
+    async (mode: "overwrite" | "merge") => {
+      const next = await call<StateView | null>("import_config", { mode });
+      if (next) {
+        setState(next);
+        notify(
+          mode === "merge"
+            ? "应用已合并，原配置已自动备份"
+            : "配置已覆盖导入，原配置已自动备份",
+          "success",
+        );
+      }
+    },
+    [notify],
+  );
 
   const handleReload = useCallback(async () => {
     try {

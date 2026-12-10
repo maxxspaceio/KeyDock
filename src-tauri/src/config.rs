@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 pub const CONFIG_VERSION: u32 = 1;
 pub const DEFAULT_HOTKEY: &str = "Super+Space";
@@ -143,6 +143,84 @@ pub fn parse(raw: &str) -> Result<ConfigFile, String> {
         }
     }
     Ok(config)
+}
+
+pub fn validate(config: &ConfigFile) -> Result<(), String> {
+    if config.version != CONFIG_VERSION {
+        return Err(format!(
+            "不支持的配置版本：{}（当前支持版本 {}）",
+            config.version, CONFIG_VERSION
+        ));
+    }
+    if config.settings.hotkey.trim().is_empty() {
+        return Err("快捷键不能为空".into());
+    }
+    config
+        .settings
+        .hotkey
+        .parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .map_err(|e| format!("快捷键格式无效：{e}"))?;
+    if !matches!(config.settings.theme.as_str(), "system" | "light" | "dark") {
+        return Err("外观主题设置无效".into());
+    }
+    if config.settings.update_repo.trim().is_empty() {
+        return Err("更新仓库不能为空".into());
+    }
+    if !matches!(
+        crate::release::parse_github_ref(&config.settings.update_repo)?,
+        crate::release::GitHubRef::Repo { .. }
+    ) {
+        return Err("更新仓库必须是 GitHub 仓库地址".into());
+    }
+
+    let mut ids = HashSet::new();
+    for app in &config.apps {
+        if app.id.trim().is_empty() {
+            return Err("应用 ID 不能为空".into());
+        }
+        if !ids.insert(app.id.as_str()) {
+            return Err(format!("应用 ID 重复：{}", app.id));
+        }
+        if app.name.trim().is_empty() {
+            return Err("应用名称不能为空".into());
+        }
+        let value = app.install_source.value.trim();
+        match app.install_source.kind.as_str() {
+            "none" => {}
+            "github" => {
+                if value.is_empty() {
+                    return Err(format!("应用「{}」的 GitHub 地址不能为空", app.name));
+                }
+                crate::release::parse_github_ref(value)?;
+            }
+            "file" => {
+                if value.is_empty() {
+                    return Err(format!("应用「{}」的本地安装包路径不能为空", app.name));
+                }
+            }
+            "url" => {
+                if !value.starts_with("https://") && !value.starts_with("http://") {
+                    return Err(format!("应用「{}」的下载地址必须是 HTTP(S) 地址", app.name));
+                }
+            }
+            kind => return Err(format!("应用「{}」的安装来源类型无效：{kind}", app.name)),
+        }
+    }
+    Ok(())
+}
+
+pub fn backup(path: &Path, config: &ConfigFile) -> Result<PathBuf, String> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| "配置路径没有父目录".to_string())?
+        .join("backups");
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let backup_path = directory.join(format!("apps-config-{timestamp}.json"));
+    save(&backup_path, config)?;
+    Ok(backup_path)
 }
 
 pub fn load_or_create(path: &Path) -> Result<ConfigFile, String> {
