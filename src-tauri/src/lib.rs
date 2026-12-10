@@ -64,7 +64,7 @@ fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
                 std::thread::sleep(std::time::Duration::from_millis(150));
                 while receiver.try_recv().is_ok() {}
 
-                let loaded = match config::load_or_create(&path) {
+                let mut loaded = match config::load_or_create(&path) {
                     Ok(config) => config,
                     Err(err) => {
                         tracing::error!("KeyDock 配置热加载失败：{err}");
@@ -85,8 +85,26 @@ fn setup_config_watcher(app: &tauri::AppHandle) -> Result<(), String> {
                         if current_serialized.as_deref() == Some(serialized.as_str()) {
                             false
                         } else {
-                            *current = loaded;
-                            true
+                            let previous = current.settings.clone();
+                            if previous.hotkey != loaded.settings.hotkey {
+                                loaded.settings.hotkey_notice_dismissed = false;
+                            }
+                            match commands::apply_runtime_settings(
+                                &handle,
+                                &state,
+                                &previous,
+                                &loaded.settings,
+                                false,
+                            ) {
+                                Ok(_) => {
+                                    *current = loaded;
+                                    true
+                                }
+                                Err(err) => {
+                                    tracing::error!("KeyDock 配置热加载已取消：{err}");
+                                    false
+                                }
+                            }
                         }
                     }
                     Err(_) => false,

@@ -165,6 +165,74 @@ pub fn delete_app(state: State<'_, AppState>, id: String) -> Result<StateView, S
     Ok(build_view(&state))
 }
 
+/// 应用设置产生的系统副作用；配置仍由调用方负责保存。
+/// 任一步骤失败都会尽量回滚，避免界面配置与实际系统状态不一致。
+pub(crate) fn apply_runtime_settings(
+    app: &AppHandle,
+    state: &AppState,
+    current: &Settings,
+    next: &Settings,
+    force_hotkey: bool,
+) -> Result<(String, Option<String>), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+
+    if next.hotkey.trim().is_empty() {
+        return Err("快捷键不能为空".into());
+    }
+    let hotkey_changed = force_hotkey || current.hotkey != next.hotkey;
+    let auto_start_changed = current.auto_start != next.auto_start;
+    let apply_auto_start = |enabled: bool| {
+        let auto_launch = app.autolaunch();
+        let result = if enabled {
+            auto_launch.enable()
+        } else {
+            auto_launch.disable()
+        };
+        result.map_err(|e| format!("设置开机自启动失败：{e}"))
+    };
+
+    if auto_start_changed {
+        apply_auto_start(next.auto_start)?;
+    }
+
+    let (active, warning) = if hotkey_changed {
+        match crate::hotkey::apply(app, &next.hotkey) {
+            Ok(result) => result,
+            Err(err) => {
+                if auto_start_changed {
+                    if let Err(rollback_err) = apply_auto_start(current.auto_start) {
+                        tracing::error!("KeyDock 回滚开机自启动失败：{rollback_err}");
+                    }
+                }
+                if let Err(rollback_err) = crate::hotkey::apply(app, &current.hotkey) {
+                    tracing::error!("KeyDock 回滚快捷键失败：{rollback_err}");
+                }
+                return Err(err);
+            }
+        }
+    } else {
+        (
+            state
+                .active_hotkey
+                .lock()
+                .ok()
+                .and_then(|value| value.clone())
+                .unwrap_or_else(|| next.hotkey.clone()),
+            state.hotkey_warning.lock().ok().and_then(|value| value.clone()),
+        )
+    };
+
+    if hotkey_changed {
+        if let Ok(mut slot) = state.active_hotkey.lock() {
+            *slot = Some(active.clone());
+        }
+        if let Ok(mut slot) = state.hotkey_warning.lock() {
+            *slot = warning.clone();
+        }
+    }
+    Ok((active, warning))
+}
+
 #[tauri::command]
 pub fn update_settings(
     app: AppHandle,
@@ -201,37 +269,7 @@ pub fn update_settings(
         next.hotkey_notice_dismissed = false;
     }
 
-    let (active, warning) = if hotkey_changed {
-        let result = crate::hotkey::apply(&app, &next.hotkey)?;
-        if let Ok(mut slot) = state.active_hotkey.lock() {
-            *slot = Some(result.0.clone());
-        }
-        if let Ok(mut slot) = state.hotkey_warning.lock() {
-            *slot = result.1.clone();
-        }
-        result
-    } else {
-        (
-            state
-                .active_hotkey
-                .lock()
-                .ok()
-                .and_then(|v| v.clone())
-                .unwrap_or_else(|| next.hotkey.clone()),
-            state.hotkey_warning.lock().ok().and_then(|v| v.clone()),
-        )
-    };
-
-    if current.auto_start != next.auto_start {
-        use tauri_plugin_autostart::ManagerExt as _;
-        let auto_launch = app.autolaunch();
-        let result = if next.auto_start {
-            auto_launch.enable()
-        } else {
-            auto_launch.disable()
-        };
-        result.map_err(|e| format!("设置开机自启动失败：{e}"))?;
-    }
+    let (active, warning) = apply_runtime_settings(&app, &state, &current, &next, false)?;
 
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
     guard.settings = next.clone();
@@ -483,24 +521,7 @@ pub async fn import_config(
         imported.settings.hotkey_notice_dismissed = false;
     }
 
-    let (active, warning) = crate::hotkey::apply(&app, &imported.settings.hotkey)?;
-    if let Ok(mut slot) = state.active_hotkey.lock() {
-        *slot = Some(active);
-    }
-    if let Ok(mut slot) = state.hotkey_warning.lock() {
-        *slot = warning;
-    }
-
-    if current.auto_start != imported.settings.auto_start {
-        use tauri_plugin_autostart::ManagerExt as _;
-        let auto_launch = app.autolaunch();
-        let result = if imported.settings.auto_start {
-            auto_launch.enable()
-        } else {
-            auto_launch.disable()
-        };
-        result.map_err(|e| format!("设置开机自启动失败：{e}"))?;
-    }
+    apply_runtime_settings(&app, &state, &current, &imported.settings, true)?;
 
     config::save(&state.config_path, &imported)?;
     tracing::info!(path = %path, "配置导入成功");
