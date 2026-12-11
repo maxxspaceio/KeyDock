@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { Icon } from "./Icon";
 import { buildSearchIndex, scoreApp, type SearchDocument } from "../lib/search";
 import { CATEGORY_LABELS, type AppView } from "../types";
@@ -167,6 +174,26 @@ export function LauncherView({
     }
   };
 
+  // 空搜索时把最近使用过的应用提到最前，其余归入「全部应用」。
+  // 生成的是扁平数组，键盘选中索引仍然连续。
+  const rows = useMemo(() => {
+    const plain = filtered.map((app) => ({ app, group: null as string | null }));
+    if (query.trim() || filter !== "all") return plain;
+
+    const recent = filtered
+      .filter((app) => app.lastLaunched > 0)
+      .sort((a, b) => b.lastLaunched - a.lastLaunched)
+      .slice(0, 5);
+    if (recent.length === 0) return plain;
+
+    const recentIds = new Set(recent.map((app) => app.id));
+    const rest = filtered.filter((app) => !recentIds.has(app.id));
+    return [
+      ...recent.map((app, index) => ({ app, group: index === 0 ? "最近使用" : null })),
+      ...rest.map((app, index) => ({ app, group: index === 0 ? "全部应用" : null })),
+    ];
+  }, [filtered, filter, query]);
+
   const uninstalledCount = apps.filter((app) => !app.installed).length;
 
   // 分类筛选依据现有数据生成，避免新增分类后没有筛选入口。
@@ -305,11 +332,12 @@ export function LauncherView({
         </div>
       ) : (
         <div className="app-list" role="listbox" aria-label="应用列表" ref={listRef}>
-          {filtered.map((app, index) => {
+          {rows.map(({ app, group }, index) => {
             const usage = formatRelative(app.lastLaunched);
             return (
+            <Fragment key={app.id}>
+            {group && <div className="app-group-label">{group}</div>}
             <div
-              key={app.id}
               role="option"
               aria-selected={index === selected}
               data-selected={index === selected}
@@ -384,6 +412,7 @@ export function LauncherView({
                 {app.installed && index < 9 && <kbd>{index + 1}</kbd>}
               </div>
             </div>
+            </Fragment>
             );
           })}
         </div>

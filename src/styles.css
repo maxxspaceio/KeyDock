@@ -561,6 +561,15 @@ html[data-theme="dark"] .chip.is-active .chip-count {
   opacity: 0.72;
 }
 
+.app-group-label {
+  padding: 10px 11px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--on-surface-variant);
+  opacity: 0.75;
+}
+
 .dot-sep {
   margin: 0 5px;
   color: var(--outline);
