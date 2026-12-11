@@ -13,6 +13,20 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "util", label: "实用工具" },
 ];
 
+/** 把毫秒时间戳格式化成简短的中文相对时间，0 表示从未启动。 */
+function formatRelative(timestamp: number): string | null {
+  if (!timestamp) return null;
+  const diff = Date.now() - timestamp;
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diff < minute) return "刚刚";
+  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`;
+  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
+  if (diff < 30 * day) return `${Math.floor(diff / day)} 天前`;
+  return `${Math.floor(diff / (30 * day))} 个月前`;
+}
+
 export function LauncherView({
   apps,
   configPath,
@@ -259,7 +273,9 @@ export function LauncherView({
         </div>
       ) : (
         <div className="app-list" role="listbox" aria-label="应用列表" ref={listRef}>
-          {filtered.map((app, index) => (
+          {filtered.map((app, index) => {
+            const usage = formatRelative(app.lastLaunched);
+            return (
             <div
               key={app.id}
               role="option"
@@ -292,6 +308,14 @@ export function LauncherView({
                   <span className="mono">{CATEGORY_LABELS[app.category] ?? "其他"}</span>
                   {app.description && <span className="dot-sep">·</span>}
                   {app.description}
+                  {app.launchCount > 0 && (
+                    <>
+                      <span className="dot-sep">·</span>
+                      <span className="app-usage">
+                        启动 {app.launchCount} 次{usage && `，${usage}`}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="app-actions">
@@ -321,7 +345,8 @@ export function LauncherView({
                 {app.installed && index < 9 && <kbd>{index + 1}</kbd>}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

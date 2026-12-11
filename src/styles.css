@@ -556,6 +556,11 @@ html[data-theme="dark"] .chip.is-active .chip-count {
   font-family: var(--font-mono);
 }
 
+.app-usage {
+  color: var(--on-surface-variant);
+  opacity: 0.72;
+}
+
 .dot-sep {
   margin: 0 5px;
   color: var(--outline);
