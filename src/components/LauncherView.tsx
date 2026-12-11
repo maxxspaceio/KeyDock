@@ -26,6 +26,7 @@ export function LauncherView({
   hotkeyWarning,
   onDismissHotkeyWarning,
   resetToken,
+  launchingId,
   onLaunch,
   onInstall,
   onAdd,
@@ -37,6 +38,7 @@ export function LauncherView({
   hotkeyWarning: string | null;
   onDismissHotkeyWarning: () => void;
   resetToken: number;
+  launchingId: string | null;
   onLaunch: (app: AppView) => void;
   onInstall: (app: AppView) => void;
   onAdd: () => void;
@@ -352,13 +354,20 @@ export function LauncherView({
                 {app.installed ? (
                   <button
                     className="btn btn-row"
+                    disabled={launchingId === app.id}
                     onClick={(event) => {
                       event.stopPropagation();
                       onLaunch(app);
                     }}
                   >
-                    启动
-                    <Icon name="play" size={14} filled />
+                    {launchingId === app.id ? (
+                      "启动中…"
+                    ) : (
+                      <>
+                        启动
+                        <Icon name="play" size={14} filled />
+                      </>
+                    )}
                   </button>
                 ) : (
                   <button

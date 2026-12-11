@@ -26,7 +26,9 @@ export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [showToken, setShowToken] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [launchingId, setLaunchingId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const launchingRef = useRef(false);
 
   const notify = useCallback(
     (message: string, type: ToastMessage["type"] = "info") => {
@@ -155,10 +157,17 @@ export default function App() {
 
   const handleLaunch = useCallback(
     async (app: AppView) => {
+      // 连按 Enter 或快速双击时只放行一次，避免重复拉起实例。
+      if (launchingRef.current) return;
+      launchingRef.current = true;
+      setLaunchingId(app.id);
       try {
         await call("launch_app", { id: app.id });
       } catch (error) {
         notify(errorMessage(error), "error");
+      } finally {
+        launchingRef.current = false;
+        setLaunchingId(null);
       }
     },
     [notify],
@@ -273,6 +282,7 @@ export default function App() {
               }).catch((error) => notify(errorMessage(error), "error"))
             }
             resetToken={showToken}
+            launchingId={launchingId}
             onLaunch={handleLaunch}
             onInstall={(app) => setView({ kind: "install", appId: app.id })}
             onAdd={() => setFormApp({ ...emptyApp() })}
