@@ -3,15 +3,8 @@ import { Icon } from "./Icon";
 import { buildSearchIndex, scoreApp, type SearchDocument } from "../lib/search";
 import { CATEGORY_LABELS, type AppView } from "../types";
 
-type Filter = "all" | "installed" | "uninstalled" | "dev" | "util";
-
-const FILTERS: Array<{ value: Filter; label: string }> = [
-  { value: "all", label: "全部" },
-  { value: "installed", label: "已安装" },
-  { value: "uninstalled", label: "未安装" },
-  { value: "dev", label: "开发工具" },
-  { value: "util", label: "实用工具" },
-];
+/** all/installed/uninstalled 为状态筛选，其余值视作应用分类。 */
+type Filter = "all" | "installed" | "uninstalled" | string;
 
 /** 把毫秒时间戳格式化成简短的中文相对时间，0 表示从未启动。 */
 function formatRelative(timestamp: number): string | null {
@@ -83,11 +76,10 @@ export function LauncherView({
     const keyword = query.trim().toLowerCase();
     return apps
       .filter((app) => {
-        if (filter === "installed" && !app.installed) return false;
-        if (filter === "uninstalled" && app.installed) return false;
-        if (filter === "dev" && app.category !== "dev") return false;
-        if (filter === "util" && app.category !== "util") return false;
-        return true;
+        if (filter === "all") return true;
+        if (filter === "installed") return app.installed;
+        if (filter === "uninstalled") return !app.installed;
+        return (app.category || "other") === filter;
       })
       .map((app) => ({ app, score: scoreApp(app, searchIndex.get(app.id), keyword) }))
       // 索引就绪前先不过滤，避免拼音关键词被误判为无结果。
@@ -175,6 +167,25 @@ export function LauncherView({
 
   const uninstalledCount = apps.filter((app) => !app.installed).length;
 
+  // 分类筛选依据现有数据生成，避免新增分类后没有筛选入口。
+  const filters = useMemo(() => {
+    const categories = new Map<string, number>();
+    for (const app of apps) {
+      const key = app.category || "other";
+      categories.set(key, (categories.get(key) ?? 0) + 1);
+    }
+    return [
+      { value: "all" as Filter, label: "全部", count: null as number | null },
+      { value: "installed" as Filter, label: "已安装", count: apps.length - uninstalledCount },
+      { value: "uninstalled" as Filter, label: "未安装", count: uninstalledCount },
+      ...Array.from(categories, ([value, count]) => ({
+        value: value as Filter,
+        label: CATEGORY_LABELS[value] ?? value,
+        count,
+      })),
+    ];
+  }, [apps, uninstalledCount]);
+
   return (
     <>
       <header className="panel-header">
@@ -220,13 +231,8 @@ export function LauncherView({
 
       <div className="filter-bar">
         <div className="chips" role="tablist" aria-label="筛选应用">
-          {FILTERS.map((item) => {
-            const count =
-              item.value === "uninstalled"
-                ? uninstalledCount
-                : item.value === "installed"
-                  ? apps.length - uninstalledCount
-                  : null;
+          {filters.map((item) => {
+            const count = item.count;
             return (
               <button
                 key={item.value}
