@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
@@ -74,7 +75,7 @@ pub struct UpdateInfo {
     pub sha256_available: bool,
 }
 
-fn build_view(state: &AppState) -> StateView {
+fn build_view(state: &AppState, with_icons: bool) -> StateView {
     let config = state.config.lock().map(|c| c.clone()).unwrap_or_default();
     let stats = state
         .stats
@@ -89,7 +90,11 @@ fn build_view(state: &AppState) -> StateView {
             AppView {
                 app: app.clone(),
                 installed: apps::is_installed(app),
-                icon_data_url: apps::icon_data_url(app, &state.icon_cache_dir, &state.icon_memory),
+                icon_data_url: if with_icons {
+                    apps::icon_data_url(app, &state.icon_cache_dir, &state.icon_memory)
+                } else {
+                    None
+                },
                 launch_count: stat.count,
                 last_launched: stat.last_launched,
             }
@@ -114,7 +119,21 @@ fn build_view(state: &AppState) -> StateView {
 
 #[tauri::command]
 pub fn get_state(state: State<'_, AppState>) -> StateView {
-    build_view(&state)
+    // 图标读取涉及文件 IO，放到独立的 load_icons 命令异步补齐，避免阻塞首屏。
+    build_view(&state, false)
+}
+
+/// 返回所有应用已解析的图标（id -> data URL），由前端在首屏渲染后合并。
+#[tauri::command]
+pub fn load_icons(state: State<'_, AppState>) -> HashMap<String, String> {
+    let config = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+    let mut icons = HashMap::new();
+    for app in &config.apps {
+        if let Some(url) = apps::icon_data_url(app, &state.icon_cache_dir, &state.icon_memory) {
+            icons.insert(app.id.clone(), url);
+        }
+    }
+    icons
 }
 
 #[tauri::command]
@@ -154,7 +173,7 @@ pub fn save_app(state: State<'_, AppState>, app: AppEntry) -> Result<StateView, 
     }
     config::save(&state.config_path, &guard)?;
     drop(guard);
-    Ok(build_view(&state))
+    Ok(build_view(&state, true))
 }
 
 #[tauri::command]
@@ -163,7 +182,7 @@ pub fn delete_app(state: State<'_, AppState>, id: String) -> Result<StateView, S
     guard.apps.retain(|app| app.id != id);
     config::save(&state.config_path, &guard)?;
     drop(guard);
-    Ok(build_view(&state))
+    Ok(build_view(&state, true))
 }
 
 /// 应用设置产生的系统副作用；配置仍由调用方负责保存。
@@ -294,7 +313,7 @@ pub fn reload_config(state: State<'_, AppState>) -> Result<StateView, String> {
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
     *guard = loaded;
     drop(guard);
-    Ok(build_view(&state))
+    Ok(build_view(&state, true))
 }
 
 #[tauri::command]
@@ -532,7 +551,7 @@ pub async fn import_config(
     let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
     *guard = next;
     drop(guard);
-    Ok(Some(build_view(&state)))
+    Ok(Some(build_view(&state, true)))
 }
 
 fn find_app(state: &AppState, id: &str) -> Result<AppEntry, String> {

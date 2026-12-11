@@ -38,6 +38,21 @@ export default function App() {
   const refresh = useCallback(async () => {
     const next = await call<StateView>("get_state");
     setState(next);
+    // 图标在首屏渲染后再补齐，避免应用较多时卡在启动阶段。
+    void call<Record<string, string>>("load_icons")
+      .then((icons) => {
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                apps: prev.apps.map((app) =>
+                  icons[app.id] ? { ...app, iconDataUrl: icons[app.id] } : app,
+                ),
+              }
+            : prev,
+        );
+      })
+      .catch(() => undefined);
     return next;
   }, []);
 

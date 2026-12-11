@@ -361,6 +361,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
+            commands::load_icons,
             commands::save_app,
             commands::delete_app,
             commands::update_settings,

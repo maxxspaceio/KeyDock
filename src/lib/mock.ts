@@ -111,6 +111,14 @@ export async function mockInvoke<T>(
     case "reload_config":
       return stateView() as T;
 
+    case "load_icons": {
+      const icons: Record<string, string> = {};
+      for (const app of apps) {
+        if (app.iconDataUrl) icons[app.id] = app.iconDataUrl;
+      }
+      return icons as T;
+    }
+
     case "save_app": {
       const input = args?.app as AppEntry;
       const existing = apps.find((app) => app.id === input.id);
