@@ -122,6 +122,18 @@ export function LauncherView({
     row?.scrollIntoView({ block: "nearest" });
   }, [selected, filtered.length]);
 
+  // Ctrl+K / Cmd+K 随时把焦点交回搜索框，与常见启动器一致。
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
   const activate = (app: AppView) => {
     if (app.installed) onLaunch(app);
     else onInstall(app);
@@ -139,6 +151,18 @@ export function LauncherView({
       event.preventDefault();
       const app = filtered[selected];
       if (app) activate(app);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSelected(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setSelected(Math.max(filtered.length - 1, 0));
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      setSelected((index) => Math.min(index + 8, Math.max(filtered.length - 1, 0)));
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      setSelected((index) => Math.max(index - 8, 0));
     } else if (query === "" && /^[1-9]$/.test(event.key)) {
       const app = filtered[Number(event.key) - 1];
       if (app) {
@@ -357,6 +381,7 @@ export function LauncherView({
         <div className="footer-hints">
           <span>↑↓ 选择</span>
           <span>Enter 启动 / 安装</span>
+          <span>Ctrl+K 搜索</span>
           <span>Esc 隐藏</span>
         </div>
       </footer>
