@@ -267,8 +267,10 @@ export function LauncherView({
               data-selected={index === selected}
               className={`app-row ${index === selected ? "is-selected" : ""}`}
               onMouseEnter={() => setSelected(index)}
-              onClick={() => setSelected(index)}
-              onDoubleClick={() => activate(app)}
+              onClick={() => {
+                setSelected(index);
+                activate(app);
+              }}
             >
               <div className={`app-icon ${app.installed ? "" : "is-muted"}`}>
                 {app.iconDataUrl ? (
