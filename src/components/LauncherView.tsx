@@ -56,26 +56,18 @@ export function LauncherView({
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState(0);
   const [searchIndex, setSearchIndex] = useState<Map<string, SearchDocument>>(new Map());
-  const [indexReady, setIndexReady] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // 索引在应用列表变化时预热，不跟随每次输入重建；
-  // 否则首次输入时拼音索引尚未就绪，会出现「没有匹配的应用」的闪烁。
+  // 索引随应用列表变化异步重建；重建期间保留旧索引继续工作，
+  // 原始文本匹配始终同步可用，拼音匹配在新索引就绪后自动补全。
   useEffect(() => {
     let cancelled = false;
-    setIndexReady(false);
     void buildSearchIndex(apps)
       .then((index) => {
-        if (cancelled) return;
-        setSearchIndex(index);
-        setIndexReady(true);
+        if (!cancelled) setSearchIndex(index);
       })
-      .catch(() => {
-        if (cancelled) return;
-        setSearchIndex(new Map());
-        setIndexReady(true);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -91,8 +83,7 @@ export function LauncherView({
         return (app.category || "other") === filter;
       })
       .map((app) => ({ app, score: scoreApp(app, searchIndex.get(app.id), keyword) }))
-      // 索引就绪前先不过滤，避免拼音关键词被误判为无结果。
-      .filter(({ score }) => !keyword || score !== null || !indexReady)
+      .filter(({ score }) => !keyword || score !== null)
       .sort(
         (a, b) =>
           (keyword ? (b.score ?? 0) - (a.score ?? 0) : 0) ||
@@ -101,7 +92,7 @@ export function LauncherView({
           a.app.name.localeCompare(b.app.name, "zh-CN"),
       )
       .map(({ app }) => app);
-  }, [apps, filter, query, searchIndex, indexReady]);
+  }, [apps, filter, query, searchIndex]);
 
   useEffect(() => {
     setSelected(0);
