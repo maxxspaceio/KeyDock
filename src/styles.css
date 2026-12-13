@@ -155,6 +155,10 @@ button {
   min-height: 660px;
 }
 
+.window-root[data-modal="import"] .panel {
+  min-height: 640px;
+}
+
 @keyframes panel-in {
   from {
     opacity: 0;
@@ -1156,6 +1160,127 @@ html[data-theme="dark"] .btn-danger {
 
 .form-modal {
   max-width: 600px;
+}
+
+/* ---------- 导入本机应用 ---------- */
+
+.import-modal {
+  max-width: 620px;
+  min-height: 520px;
+}
+
+.import-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.import-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-compact {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+.import-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+}
+
+.import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.import-row:hover {
+  background: var(--surface-container-low);
+}
+
+.import-row.is-added {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.import-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+
+.import-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.import-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-version {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--on-surface-variant);
+}
+
+.import-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.import-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  place-items: center;
+  gap: 10px;
+  min-height: 300px;
+  padding: 40px 18px;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  text-align: center;
+}
+
+.import-empty p {
+  margin: 0;
+}
+
+.import-summary {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--outline);
 }
 
 .modal-header {

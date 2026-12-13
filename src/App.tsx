@@ -8,6 +8,7 @@ import { ConfigView } from "./components/ConfigView";
 import { AppForm } from "./components/AppForm";
 import { InstallView } from "./components/InstallView";
 import { SettingsView } from "./components/SettingsView";
+import { ImportAppsModal } from "./components/ImportAppsModal";
 import { Toast, type ToastMessage } from "./components/Toast";
 
 type View =
@@ -27,6 +28,7 @@ export default function App() {
   const [showToken, setShowToken] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<LauncherHandle>(null);
   const launchingRef = useRef(false);
@@ -135,7 +137,7 @@ export default function App() {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [view.kind, state?.apps.length, formApp !== null, toast !== null]);
+  }, [view.kind, state?.apps.length, formApp !== null, toast !== null, importOpen]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -223,6 +225,15 @@ export default function App() {
       } catch {
         notify("复制失败，请手动复制路径", "error");
       }
+    },
+    [notify],
+  );
+
+  const handleImportInstalled = useCallback(
+    async (entries: AppEntry[]) => {
+      const next = await call<StateView>("import_apps", { apps: entries });
+      setState(next);
+      notify(`已导入 ${entries.length} 个应用`, "success");
     },
     [notify],
   );
@@ -322,7 +333,11 @@ export default function App() {
     view.kind === "install" ? state.apps.find((app) => app.id === view.appId) : undefined;
 
   return (
-    <div className="window-root" data-view={view.kind} data-modal={formApp ? "form" : undefined}>
+    <div
+      className="window-root"
+      data-view={view.kind}
+      data-modal={formApp ? "form" : importOpen ? "import" : undefined}
+    >
       <div className="panel" ref={panelRef}>
         {view.kind === "launcher" && (
           <LauncherView
@@ -350,6 +365,7 @@ export default function App() {
             onCopyPath={handleCopyPath}
             onOpenConfig={() => setView({ kind: "config" })}
             onOpenSettings={() => setView({ kind: "settings" })}
+            onImportApps={() => setImportOpen(true)}
           />
         )}
 
@@ -362,6 +378,7 @@ export default function App() {
             onEdit={(app) => setFormApp({ ...app })}
             onDelete={handleDeleteApp}
             onReload={handleReload}
+            onImport={() => setImportOpen(true)}
             onOpenConfig={() => call("open_config").catch((e) => notify(errorMessage(e), "error"))}
             onOpenFolder={() =>
               call("open_config_folder").catch((e) => notify(errorMessage(e), "error"))
@@ -402,6 +419,15 @@ export default function App() {
         )}
 
         {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
+
+        {importOpen && (
+          <ImportAppsModal
+            existingApps={state.apps}
+            onClose={() => setImportOpen(false)}
+            onImport={handleImportInstalled}
+            notify={notify}
+          />
+        )}
       </div>
     </div>
   );

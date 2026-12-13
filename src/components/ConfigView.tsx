@@ -12,6 +12,7 @@ export function ConfigView({
   onEdit,
   onDelete,
   onReload,
+  onImport,
   onOpenConfig,
   onOpenFolder,
 }: {
@@ -22,6 +23,7 @@ export function ConfigView({
   onEdit: (app: AppView) => void;
   onDelete: (app: AppView) => void;
   onReload: () => void;
+  onImport: () => void;
   onOpenConfig: () => void;
   onOpenFolder: () => void;
 }) {
@@ -60,6 +62,10 @@ export function ConfigView({
             {apps.length} 个应用 · {installedCount} 个已安装
           </span>
         </div>
+        <button className="btn btn-ghost" onClick={onImport}>
+          <Icon name="download" size={16} />
+          导入本机应用
+        </button>
         <button className="btn btn-primary" onClick={onAdd}>
           <Icon name="plus" size={16} />
           新增应用
@@ -73,11 +79,17 @@ export function ConfigView({
               <Icon name="sliders" size={24} />
             </div>
             <div className="empty-title">配置列表是空的</div>
-            <p className="empty-text">新增一个应用，填写 exe 路径与安装来源即可。</p>
-            <button className="btn btn-primary" onClick={onAdd}>
-              <Icon name="plus" size={16} />
-              新增应用
-            </button>
+            <p className="empty-text">可以从本机已安装的应用中导入，也可以手动填写 exe 路径。</p>
+            <div className="empty-actions">
+              <button className="btn btn-primary" onClick={onImport}>
+                <Icon name="download" size={16} />
+                导入本机应用
+              </button>
+              <button className="btn btn-ghost" onClick={onAdd}>
+                <Icon name="plus" size={16} />
+                新增应用
+              </button>
+            </div>
           </div>
         ) : (
           <div className="config-list">

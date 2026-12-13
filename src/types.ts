@@ -52,6 +52,15 @@ export interface SettingsResult {
   hotkeyWarning: string | null;
 }
 
+/** 从注册表扫描到的本机已安装应用。 */
+export interface InstalledApp {
+  name: string;
+  exePath: string;
+  publisher: string;
+  version: string;
+  iconDataUrl: string | null;
+}
+
 export interface ReleaseInfo {
   kind: string;
   version: string;

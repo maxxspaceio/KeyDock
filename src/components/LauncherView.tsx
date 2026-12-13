@@ -53,6 +53,7 @@ export interface LauncherViewProps {
   onCopyPath: (app: AppView) => void;
   onOpenConfig: () => void;
   onOpenSettings: () => void;
+  onImportApps: () => void;
 }
 
 /** 把毫秒时间戳格式化成简短的中文相对时间，0 表示从未启动。 */
@@ -123,6 +124,7 @@ export const LauncherView = forwardRef<LauncherHandle, LauncherViewProps>(
       onCopyPath,
       onOpenConfig,
       onOpenSettings,
+      onImportApps,
     },
     ref,
   ) {
@@ -496,10 +498,14 @@ export const LauncherView = forwardRef<LauncherHandle, LauncherViewProps>(
             </div>
             <div className="empty-title">还没有配置应用</div>
             <p className="empty-text">
-              把自研应用的 exe 路径和 GitHub Release 地址填进来，KeyDock 会负责启动与安装。
+              可以扫描本机已安装的应用一键导入，也可以手动填写 exe 路径与安装来源。
             </p>
             <div className="empty-actions">
-              <button className="btn btn-primary" onClick={onAdd}>
+              <button className="btn btn-primary" onClick={onImportApps}>
+                <Icon name="download" size={16} />
+                导入本机应用
+              </button>
+              <button className="btn btn-ghost" onClick={onAdd}>
                 <Icon name="plus" size={16} />
                 新增应用
               </button>

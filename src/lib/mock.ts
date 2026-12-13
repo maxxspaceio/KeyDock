@@ -3,6 +3,7 @@ import type {
   AppView,
   EnvCheck,
   InstallProgress,
+  InstalledApp,
   ReleaseInfo,
   Settings,
   StateView,
@@ -69,6 +70,66 @@ let apps: AppView[] = [
   sample("4", "IconForge 图标工坊", "SVG 批量导出图标", "util", true, "I", "#1E40AF"),
   sample("5", "MarkdownDeck", "Markdown 幻灯片演示", "util", false, "M", "#0F172A"),
   sample("6", "ClipVault 剪贴板", "历史记录检索", "util", true, "C", "#16A34A"),
+];
+
+/** 模拟注册表扫描结果，其中 HueCopy 与 ClipVault 已存在配置里。 */
+const installedSamples: InstalledApp[] = [
+  {
+    name: "Google Chrome",
+    exePath: "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    publisher: "Google LLC",
+    version: "139.0.7204",
+    iconDataUrl: letterIcon("C", "#2563EB"),
+  },
+  {
+    name: "Visual Studio Code",
+    exePath: "C:/Users/Administrator/AppData/Local/Programs/Microsoft VS Code/Code.exe",
+    publisher: "Microsoft Corporation",
+    version: "1.104.0",
+    iconDataUrl: letterIcon("V", "#0EA5E9"),
+  },
+  {
+    name: "7-Zip",
+    exePath: "C:/Program Files/7-Zip/7zFM.exe",
+    publisher: "Igor Pavlov",
+    version: "25.01",
+    iconDataUrl: letterIcon("7", "#111827"),
+  },
+  {
+    name: "PowerToys",
+    exePath: "C:/Program Files/PowerToys/PowerToys.exe",
+    publisher: "Microsoft Corporation",
+    version: "0.95.0",
+    iconDataUrl: letterIcon("P", "#7C3AED"),
+  },
+  {
+    name: "Notepad++",
+    exePath: "C:/Program Files/Notepad++/notepad++.exe",
+    publisher: "Notepad++ Team",
+    version: "8.8.1",
+    iconDataUrl: letterIcon("N", "#16A34A"),
+  },
+  {
+    name: "Figma",
+    exePath: "C:/Users/Administrator/AppData/Local/Figma/Figma.exe",
+    publisher: "Figma, Inc.",
+    version: "125.6.0",
+    iconDataUrl: letterIcon("F", "#F24E1E"),
+  },
+  {
+    name: "HueCopy",
+    exePath: "C:/Users/Administrator/Apps/HueCopy/HueCopy.exe",
+    publisher: "MaxxSpace",
+    version: "1.4.0",
+    iconDataUrl: letterIcon("H", "#1D4ED8"),
+  },
+  {
+    name: "ClipVault 剪贴板",
+    exePath: "C:/Users/Administrator/Apps/ClipVault剪贴板/ClipVault剪贴板.exe",
+    publisher: "MaxxSpace",
+    version: "0.9.2",
+    iconDataUrl: letterIcon("C", "#16A34A"),
+  },
 ];
 
 let settings: Settings = {
@@ -155,6 +216,39 @@ export async function mockInvoke<T>(
 
     case "open_app_folder":
       return undefined as T;
+
+    case "scan_installed_apps": {
+      await sleep(240);
+      return installedSamples.map((item) => ({ ...item })) as T;
+    }
+
+    case "import_apps": {
+      const input = (args?.apps as AppEntry[]) ?? [];
+      const existing = new Set(
+        apps.map((app) => app.exePath.toLowerCase()).filter(Boolean),
+      );
+      const added: AppView[] = [];
+      for (const entry of input) {
+        const key = entry.exePath.trim().toLowerCase();
+        if (!key || existing.has(key)) continue;
+        existing.add(key);
+        const sample = installedSamples.find(
+          (item) => item.exePath.toLowerCase() === key,
+        );
+        added.push({
+          ...entry,
+          id: entry.id || `mock-${Date.now()}-${added.length}`,
+          installed: true,
+          iconDataUrl:
+            sample?.iconDataUrl ?? letterIcon(entry.name.slice(0, 1) || "?", "#1D4ED8"),
+          launchCount: 0,
+          lastLaunched: 0,
+        });
+      }
+      if (added.length === 0) throw new Error("选中的应用都已在列表中");
+      apps = [...apps, ...added];
+      return stateView() as T;
+    }
 
     case "update_settings": {
       const next = { ...(args?.settings as Settings) };

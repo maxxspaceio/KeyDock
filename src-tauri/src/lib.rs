@@ -370,6 +370,8 @@ pub fn run() {
             commands::launch_app_elevated,
             commands::open_app_folder,
             commands::toggle_pin,
+            commands::scan_installed_apps,
+            commands::import_apps,
             commands::hide_launcher,
             commands::quit_app,
             commands::open_config,

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::Serialize;
 use tauri::AppHandle;
 
 #[derive(Clone, Debug)]
@@ -18,6 +19,25 @@ pub struct UninstallEntry {
     pub install_location: String,
     pub display_icon: String,
     pub uninstall_string: String,
+}
+
+/// 扫描到的本机应用，供前端「导入本机应用」列表使用。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    pub name: String,
+    pub exe_path: String,
+    pub publisher: String,
+    pub version: String,
+    pub icon_data_url: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct InstalledCandidate {
+    name: String,
+    publisher: String,
+    version: String,
+    entry: UninstallEntry,
 }
 
 const EXCLUDED_STEMS: [&str; 8] = [
@@ -309,6 +329,107 @@ pub fn exe_from_entry(entry: &UninstallEntry, hints: &[String]) -> Option<PathBu
     pick_best(candidates, hints)
 }
 
+/// 读取注册表里所有可见的已安装程序，过滤系统组件与更新补丁。
+#[cfg(windows)]
+fn registry_candidates() -> Vec<InstalledCandidate> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    const PATHS: [&str; 2] = [
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+    ];
+
+    let mut out = Vec::new();
+    for hkey in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for sub in PATHS {
+            let Ok(key) = RegKey::predef(hkey).open_subkey(sub) else {
+                continue;
+            };
+            for sk in key.enum_keys().filter_map(Result::ok) {
+                let Ok(item) = key.open_subkey(&sk) else {
+                    continue;
+                };
+                let name = item
+                    .get_value::<String, _>("DisplayName")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                // 更新补丁、系统组件和子条目都不是可启动的应用。
+                let system_component: u32 = item.get_value("SystemComponent").unwrap_or(0);
+                let parent: String = item.get_value("ParentKeyName").unwrap_or_default();
+                if system_component == 1 || !parent.trim().is_empty() {
+                    continue;
+                }
+                if name.starts_with("Update for ") || name.starts_with("KB") {
+                    continue;
+                }
+                out.push(InstalledCandidate {
+                    name,
+                    publisher: item.get_value("Publisher").unwrap_or_default(),
+                    version: item.get_value("DisplayVersion").unwrap_or_default(),
+                    entry: UninstallEntry {
+                        install_location: item.get_value("InstallLocation").unwrap_or_default(),
+                        display_icon: item.get_value("DisplayIcon").unwrap_or_default(),
+                        uninstall_string: item.get_value("UninstallString").unwrap_or_default(),
+                    },
+                });
+            }
+        }
+    }
+    out
+}
+
+/// 优先用 DisplayIcon 指向的 exe，其次在安装目录里挑一个最匹配的主程序。
+#[cfg(windows)]
+fn exe_for_candidate(candidate: &InstalledCandidate) -> Option<PathBuf> {
+    if let Some(exe) = path_from_field(&candidate.entry.display_icon) {
+        if exe.is_file() {
+            return Some(exe);
+        }
+    }
+    exe_from_entry(&candidate.entry, &[candidate.name.to_lowercase()])
+}
+
+/// 扫描本机已安装的三方应用，跳过无法定位主程序的条目并按名称排序。
+#[cfg(windows)]
+pub fn scan_installed_apps() -> Vec<InstalledApp> {
+    let current = std::env::current_exe()
+        .ok()
+        .map(|path| path.to_string_lossy().to_lowercase());
+    let mut seen = HashSet::new();
+    let mut apps = Vec::new();
+    for candidate in registry_candidates() {
+        let Some(exe) = exe_for_candidate(&candidate) else {
+            continue;
+        };
+        let exe_path = exe.to_string_lossy().to_string();
+        let key = exe_path.to_lowercase();
+        if Some(&key) == current.as_ref() || !seen.insert(key) {
+            continue;
+        }
+        let icon_data_url =
+            crate::icon::extract_exe_icon(&exe, 48).map(|bytes| crate::icon::png_to_data_url(&bytes));
+        apps.push(InstalledApp {
+            name: candidate.name,
+            exe_path,
+            publisher: candidate.publisher.trim().to_string(),
+            version: candidate.version.trim().to_string(),
+            icon_data_url,
+        });
+    }
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps
+}
+
+#[cfg(not(windows))]
+pub fn scan_installed_apps() -> Vec<InstalledApp> {
+    Vec::new()
+}
+
 /// 判断下载的文件是不是安装包（msi 或名字带 setup/install）。
 pub fn looks_like_installer(path: &Path) -> bool {
     if path
@@ -494,5 +615,16 @@ mod tests {
     fn scan_uninstall_finds_entries() {
         assert!(!snapshot_entries().is_empty());
         assert!(!snapshot_common_exes().is_empty());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore] // 需要真实系统注册表，仅本机手动验证
+    fn scan_installed_lists_real_apps() {
+        let apps = scan_installed_apps();
+        assert!(!apps.is_empty());
+        assert!(apps
+            .iter()
+            .all(|app| Path::new(&app.exe_path).is_file()));
     }
 }

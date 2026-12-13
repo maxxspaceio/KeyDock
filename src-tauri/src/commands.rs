@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,6 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::apps::{self, AppView};
 use crate::config::{self, AppEntry, Settings};
+use crate::detect;
 use crate::release::{self, ReleaseInfo};
 use crate::state::AppState;
 use crate::{EXITING, SUPPRESS_HIDE};
@@ -413,6 +414,55 @@ pub fn toggle_pin(state: State<'_, AppState>, id: String) -> Result<StateView, S
         .find(|app| app.id == id)
         .ok_or_else(|| "找不到该应用".to_string())?;
     entry.pinned = !entry.pinned;
+    config::save(&state.config_path, &guard)?;
+    drop(guard);
+    Ok(build_view(&state, true))
+}
+
+/// 扫描注册表里的已安装程序；图标提取较慢，放到阻塞线程执行。
+#[tauri::command]
+pub async fn scan_installed_apps() -> Result<Vec<detect::InstalledApp>, String> {
+    tauri::async_runtime::spawn_blocking(detect::scan_installed_apps)
+        .await
+        .map_err(|error| format!("扫描本机应用失败：{error}"))
+}
+
+/// 批量导入应用，按可执行文件路径去重，已存在的条目直接跳过。
+#[tauri::command]
+pub fn import_apps(state: State<'_, AppState>, apps: Vec<AppEntry>) -> Result<StateView, String> {
+    if apps.is_empty() {
+        return Err("没有需要导入的应用".into());
+    }
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    let mut existing: HashSet<String> = guard
+        .apps
+        .iter()
+        .map(|app| app.exe_path.trim().to_lowercase())
+        .filter(|path| !path.is_empty())
+        .collect();
+
+    let mut imported = 0usize;
+    for mut entry in apps {
+        entry.name = entry.name.trim().to_string();
+        entry.exe_path = entry.exe_path.trim().to_string();
+        if entry.name.is_empty() || entry.exe_path.is_empty() {
+            continue;
+        }
+        if !existing.insert(entry.exe_path.to_lowercase()) {
+            continue;
+        }
+        if entry.id.trim().is_empty() {
+            entry.id = uuid::Uuid::new_v4().to_string();
+        }
+        if entry.category.trim().is_empty() {
+            entry.category = "other".into();
+        }
+        guard.apps.push(entry);
+        imported += 1;
+    }
+    if imported == 0 {
+        return Err("选中的应用都已在列表中".into());
+    }
     config::save(&state.config_path, &guard)?;
     drop(guard);
     Ok(build_view(&state, true))
