@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call, errorMessage, onEvent } from "./lib/api";
 import type { AppEntry, AppView, Settings, SettingsResult, StateView } from "./types";
 import { emptyApp } from "./types";
-import { LauncherView } from "./components/LauncherView";
+import { LauncherView, type LauncherHandle } from "./components/LauncherView";
 import { ConfigView } from "./components/ConfigView";
 import { AppForm } from "./components/AppForm";
 import { InstallView } from "./components/InstallView";
@@ -28,6 +28,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const launcherRef = useRef<LauncherHandle>(null);
   const launchingRef = useRef(false);
 
   const notify = useCallback(
@@ -149,6 +150,8 @@ export default function App() {
         setView({ kind: "launcher" });
         return;
       }
+      // 启动器内按优先级逐级退让：先清搜索，再重置筛选，最后才隐藏窗口。
+      if (launcherRef.current?.handleEscape()) return;
       void call("hide_launcher").catch(() => undefined);
     };
     window.addEventListener("keydown", handler);
@@ -168,6 +171,57 @@ export default function App() {
       } finally {
         launchingRef.current = false;
         setLaunchingId(null);
+      }
+    },
+    [notify],
+  );
+
+  const handleLaunchElevated = useCallback(
+    async (app: AppView) => {
+      // 与普通启动共用锁，避免 UAC 弹窗期间重复触发。
+      if (launchingRef.current) return;
+      launchingRef.current = true;
+      setLaunchingId(app.id);
+      try {
+        await call("launch_app_elevated", { id: app.id });
+      } catch (error) {
+        notify(errorMessage(error), "error");
+      } finally {
+        launchingRef.current = false;
+        setLaunchingId(null);
+      }
+    },
+    [notify],
+  );
+
+  const handleTogglePin = useCallback(
+    async (app: AppView) => {
+      try {
+        const next = await call<StateView>("toggle_pin", { id: app.id });
+        setState(next);
+      } catch (error) {
+        notify(errorMessage(error), "error");
+      }
+    },
+    [notify],
+  );
+
+  const handleOpenFolder = useCallback(
+    (app: AppView) => {
+      void call("open_app_folder", { id: app.id }).catch((error) =>
+        notify(errorMessage(error), "error"),
+      );
+    },
+    [notify],
+  );
+
+  const handleCopyPath = useCallback(
+    async (app: AppView) => {
+      try {
+        await navigator.clipboard.writeText(app.exePath);
+        notify("已复制可执行文件路径", "success");
+      } catch {
+        notify("复制失败，请手动复制路径", "error");
       }
     },
     [notify],
@@ -272,6 +326,7 @@ export default function App() {
       <div className="panel" ref={panelRef}>
         {view.kind === "launcher" && (
           <LauncherView
+            ref={launcherRef}
             apps={state.apps}
             configPath={state.configPath}
             hotkeyWarning={state.hotkeyWarning}
@@ -284,8 +339,15 @@ export default function App() {
             resetToken={showToken}
             launchingId={launchingId}
             onLaunch={handleLaunch}
+            onLaunchElevated={handleLaunchElevated}
             onInstall={(app) => setView({ kind: "install", appId: app.id })}
             onAdd={() => setFormApp({ ...emptyApp() })}
+            onCreate={(name) => setFormApp({ ...emptyApp(), name })}
+            onEdit={(app) => setFormApp({ ...app })}
+            onDelete={handleDeleteApp}
+            onTogglePin={handleTogglePin}
+            onOpenFolder={handleOpenFolder}
+            onCopyPath={handleCopyPath}
             onOpenConfig={() => setView({ kind: "config" })}
             onOpenSettings={() => setView({ kind: "settings" })}
           />

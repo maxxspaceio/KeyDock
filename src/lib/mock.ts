@@ -54,6 +54,7 @@ function sample(
     launchArgs: "",
     workingDir: "",
     iconPath: "",
+    pinned: false,
     installed,
     iconDataUrl: letterIcon(letter, color),
     launchCount: 0,
@@ -146,6 +147,15 @@ export async function mockInvoke<T>(
       return stateView() as T;
     }
 
+    case "toggle_pin": {
+      const id = args?.id as string;
+      apps = apps.map((app) => (app.id === id ? { ...app, pinned: !app.pinned } : app));
+      return stateView() as T;
+    }
+
+    case "open_app_folder":
+      return undefined as T;
+
     case "update_settings": {
       const next = { ...(args?.settings as Settings) };
       if (next.hotkey !== settings.hotkey) next.hotkeyNoticeDismissed = false;
@@ -157,7 +167,8 @@ export async function mockInvoke<T>(
       } as T;
     }
 
-    case "launch_app": {
+    case "launch_app":
+    case "launch_app_elevated": {
       const id = args?.id as string;
       const app = apps.find((item) => item.id === id);
       if (!app) throw new Error("找不到该应用");

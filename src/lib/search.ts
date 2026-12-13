@@ -11,6 +11,14 @@ export interface SearchDocument {
   fields: SearchField[];
 }
 
+/** raw 表示直接命中原文，pinyin 表示经由拼音或首字母命中。 */
+export type MatchKind = "raw" | "pinyin";
+
+export interface AppMatch {
+  score: number;
+  kind: MatchKind;
+}
+
 let pinyinModule: Promise<typeof import("pinyin-pro")> | null = null;
 const documentCache = new Map<string, SearchDocument>();
 
@@ -66,25 +74,28 @@ function isSubsequence(keyword: string, value: string): boolean {
   return false;
 }
 
-function scoreField(field: SearchField, keyword: string, isName: boolean): number | null {
-  if (field.raw === keyword) return isName ? 120 : 80;
-  if (field.raw.startsWith(keyword)) return isName ? 110 : 65;
-  if (field.raw.includes(keyword)) return isName ? 100 : 55;
-  if (field.fullPinyin.startsWith(keyword)) return isName ? 95 : 50;
-  if (field.initials.startsWith(keyword)) return isName ? 90 : 45;
-  if (isSubsequence(keyword, field.raw)) return isName ? 70 : 35;
-  if (isSubsequence(keyword, field.fullPinyin)) return isName ? 65 : 30;
-  if (isSubsequence(keyword, field.initials)) return isName ? 60 : 25;
+function scoreField(field: SearchField, keyword: string, isName: boolean): AppMatch | null {
+  if (field.raw === keyword) return { score: isName ? 120 : 80, kind: "raw" };
+  if (field.raw.startsWith(keyword)) return { score: isName ? 110 : 65, kind: "raw" };
+  if (field.raw.includes(keyword)) return { score: isName ? 100 : 55, kind: "raw" };
+  if (field.fullPinyin.startsWith(keyword)) return { score: isName ? 95 : 50, kind: "pinyin" };
+  if (field.initials.startsWith(keyword)) return { score: isName ? 90 : 45, kind: "pinyin" };
+  // 子序列兜底只作用于名称：描述和路径里零散出现的字母会导致明显的误匹配。
+  if (!isName) return null;
+  if (isSubsequence(keyword, field.raw)) return { score: 70, kind: "raw" };
+  if (isSubsequence(keyword, field.fullPinyin)) return { score: 65, kind: "pinyin" };
+  if (isSubsequence(keyword, field.initials)) return { score: 60, kind: "pinyin" };
   return null;
 }
 
-export function scoreApp(
+/** 返回最佳匹配及命中方式；未命中返回 null。 */
+export function matchApp(
   app: AppView,
   document: SearchDocument | undefined,
   query: string,
-): number | null {
+): AppMatch | null {
   const keyword = query.trim().toLowerCase();
-  if (!keyword) return 0;
+  if (!keyword) return { score: 0, kind: "raw" };
 
   const rawFields = fieldsFor(app);
   const currentSource = sourceFor(rawFields);
@@ -93,10 +104,18 @@ export function scoreApp(
       ? document.fields
       : rawFields.map((raw) => ({ raw: raw.toLowerCase(), fullPinyin: "", initials: "" }));
 
-  let best: number | null = null;
+  let best: AppMatch | null = null;
   fields.forEach((field, index) => {
-    const score = scoreField(field, keyword, index === 0);
-    if (score !== null && (best === null || score > best)) best = score;
+    const match = scoreField(field, keyword, index === 0);
+    if (match !== null && (best === null || match.score > best.score)) best = match;
   });
   return best;
+}
+
+export function scoreApp(
+  app: AppView,
+  document: SearchDocument | undefined,
+  query: string,
+): number | null {
+  return matchApp(app, document, query)?.score ?? null;
 }

@@ -14,6 +14,7 @@ function app(id: string, name: string): AppView {
     launchArgs: "",
     workingDir: "",
     iconPath: "",
+    pinned: false,
     installed: true,
     iconDataUrl: null,
     launchCount: 0,

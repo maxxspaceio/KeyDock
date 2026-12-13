@@ -19,7 +19,10 @@ export type IconName =
   | "power"
   | "chevron"
   | "info"
-  | "install";
+  | "install"
+  | "pin"
+  | "copy"
+  | "shield";
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -131,6 +134,24 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M12 3v10" />
       <path d="m8 9 4 4 4-4" />
       <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M9 4h6l-1 6 3.5 3.5H6.5L10 10 9 4Z" />
+      <path d="M12 13.5V20" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3.5 5 6v5.5c0 4 3 7.2 7 8.5 4-1.3 7-4.5 7-8.5V6l-7-2.5Z" />
+      <path d="m9 12 2 2 4-4" />
     </>
   ),
 };

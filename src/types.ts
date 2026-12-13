@@ -16,6 +16,8 @@ export interface AppEntry {
   launchArgs: string;
   workingDir: string;
   iconPath: string;
+  /** 置顶后始终排在启动器最前面。 */
+  pinned: boolean;
 }
 
 export interface AppView extends AppEntry {
@@ -117,6 +119,7 @@ export function emptyApp(): AppEntry {
     launchArgs: "",
     workingDir: "",
     iconPath: "",
+    pinned: false,
   };
 }
 

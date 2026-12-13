@@ -79,6 +79,68 @@ pub fn launch(app: &AppEntry) -> Result<(), String> {
         .map_err(|e| format!("启动失败：{e}"))
 }
 
+/// 以管理员身份启动应用，触发系统 UAC 确认。
+#[cfg(windows)]
+pub fn launch_elevated(app: &AppEntry) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    fn wide(value: &OsStr) -> Vec<u16> {
+        value.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let exe = app.exe_path.trim();
+    if exe.is_empty() {
+        return Err("未配置可执行文件路径".into());
+    }
+    let exe_path = Path::new(exe);
+    if !exe_path.is_file() {
+        return Err(format!("可执行文件不存在：{exe}"));
+    }
+    let working_dir = if app.working_dir.trim().is_empty() {
+        exe_path.parent().map(Path::to_path_buf).unwrap_or_default()
+    } else {
+        PathBuf::from(app.working_dir.trim())
+    };
+
+    let operation = wide(OsStr::new("runas"));
+    let file = wide(exe_path.as_os_str());
+    let args = app.launch_args.trim();
+    let parameters = if args.is_empty() {
+        None
+    } else {
+        Some(wide(OsStr::new(args)))
+    };
+    let directory = wide(working_dir.as_os_str());
+
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(operation.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            parameters
+                .as_ref()
+                .map(|value| PCWSTR(value.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
+            PCWSTR(directory.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err(format!("以管理员身份启动失败（错误码 {}）", result.0 as isize));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn launch_elevated(_app: &AppEntry) -> Result<(), String> {
+    Err("当前平台不支持以管理员身份启动".into())
+}
+
 fn cache_key(app: &AppEntry) -> Option<(String, u64)> {
     let path = Path::new(app.exe_path.trim());
     let meta = std::fs::metadata(path).ok()?;

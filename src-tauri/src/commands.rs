@@ -316,9 +316,8 @@ pub fn reload_config(state: State<'_, AppState>) -> Result<StateView, String> {
     Ok(build_view(&state, true))
 }
 
-#[tauri::command]
-pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let entry = state
+fn entry_by_id(state: &AppState, id: &str) -> Result<AppEntry, String> {
+    state
         .config
         .lock()
         .map_err(|_| "配置被锁定".to_string())?
@@ -326,34 +325,102 @@ pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
         .iter()
         .find(|app| app.id == id)
         .cloned()
-        .ok_or_else(|| "找不到该应用".to_string())?;
+        .ok_or_else(|| "找不到该应用".to_string())
+}
+
+/// 记录一次启动，供排序与列表展示使用；写入失败只记录日志。
+fn record_launch(state: &AppState, id: &str) {
+    let Ok(mut stats) = state.stats.lock() else {
+        return;
+    };
+    let stat = stats.entry(id.to_string()).or_default();
+    stat.count = stat.count.saturating_add(1);
+    stat.last_launched = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    if let Err(err) = config::save_stats(&state.stats_path, &stats) {
+        tracing::error!("KeyDock 启动统计保存失败：{err}");
+    }
+}
+
+fn hide_launcher_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+pub fn launch_app(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let entry = entry_by_id(&state, &id)?;
     if !apps::is_installed(&entry) {
         return Err("应用尚未安装".into());
     }
     apps::launch(&entry)?;
-    if let Ok(mut stats) = state.stats.lock() {
-        let stat = stats.entry(id).or_default();
-        stat.count = stat.count.saturating_add(1);
-        stat.last_launched = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or(0);
-        if let Err(err) = config::save_stats(&state.stats_path, &stats) {
-            tracing::error!("KeyDock 启动统计保存失败：{err}");
-        }
-    }
+    record_launch(&state, &entry.id);
     tracing::info!(app_id = %entry.id, app_name = %entry.name, "应用启动成功");
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
+    hide_launcher_window(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn hide_launcher(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
+pub fn launch_app_elevated(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let entry = entry_by_id(&state, &id)?;
+    if !apps::is_installed(&entry) {
+        return Err("应用尚未安装".into());
     }
+    apps::launch_elevated(&entry)?;
+    record_launch(&state, &entry.id);
+    tracing::info!(app_id = %entry.id, app_name = %entry.name, "应用已以管理员身份启动");
+    hide_launcher_window(&app);
+    Ok(())
+}
+
+/// 在资源管理器中打开应用所在目录。
+#[tauri::command]
+pub fn open_app_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let entry = entry_by_id(&state, &id)?;
+    let exe = entry.exe_path.trim();
+    if exe.is_empty() {
+        return Err("该应用还没有配置可执行文件路径".into());
+    }
+    let path = std::path::Path::new(exe);
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| path.to_path_buf());
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("打开应用目录失败：{e}"))
+}
+
+#[tauri::command]
+pub fn toggle_pin(state: State<'_, AppState>, id: String) -> Result<StateView, String> {
+    let mut guard = state.config.lock().map_err(|_| "配置被锁定".to_string())?;
+    let entry = guard
+        .apps
+        .iter_mut()
+        .find(|app| app.id == id)
+        .ok_or_else(|| "找不到该应用".to_string())?;
+    entry.pinned = !entry.pinned;
+    config::save(&state.config_path, &guard)?;
+    drop(guard);
+    Ok(build_view(&state, true))
+}
+
+#[tauri::command]
+pub fn hide_launcher(app: AppHandle) {
+    hide_launcher_window(&app);
 }
 
 #[tauri::command]

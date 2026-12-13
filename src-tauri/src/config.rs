@@ -35,6 +35,8 @@ pub struct AppEntry {
     pub launch_args: String,
     pub working_dir: String,
     pub icon_path: String,
+    /// 置顶后始终排在启动器最前面。
+    pub pinned: bool,
 }
 
 impl Default for AppEntry {
@@ -49,6 +51,7 @@ impl Default for AppEntry {
             launch_args: String::new(),
             working_dir: String::new(),
             icon_path: String::new(),
+            pinned: false,
         }
     }
 }
@@ -280,6 +283,18 @@ mod tests {
         entry.install_source.kind = "unknown".into();
         config.apps.push(entry);
         assert!(validate(&config).unwrap_err().contains("安装来源类型无效"));
+    }
+
+    #[test]
+    fn missing_pinned_field_defaults_to_false() {
+        let raw = r#"{
+            "version": 1,
+            "settings": {"hotkey": "Super+Space", "theme": "system", "hideOnBlur": true,
+                "hotkeyNoticeDismissed": false, "autoStart": false, "updateRepo": "maxxspace/keydock"},
+            "apps": [{"id": "one", "name": "One"}]
+        }"#;
+        let config = parse(raw).unwrap();
+        assert!(!config.apps[0].pinned);
     }
 
     #[test]
