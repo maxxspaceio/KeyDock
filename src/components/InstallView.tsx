@@ -42,6 +42,7 @@ export function InstallView({
   const [launched, setLaunched] = useState(false);
   const [installed, setInstalled] = useState(app.installed);
   const [waiting, setWaiting] = useState(false);
+  const [silent, setSilent] = useState(false);
   const pollTimer = useRef<number | null>(null);
 
   const stopPolling = useCallback(() => {
@@ -156,9 +157,14 @@ export function InstallView({
     setProgress(null);
     setResolveError(null);
     try {
-      const result = await call<{ status: string }>("start_install", { appId: app.id });
+      const result = await call<{ status: string; silent?: boolean }>("start_install", {
+        appId: app.id,
+        silent,
+      });
       if (result.status === "cancelled") {
         setInstalling(false);
+      } else if (result.silent) {
+        notify("静默安装已启动", "success");
       }
     } catch (error) {
       setInstalling(false);
@@ -333,6 +339,15 @@ export function InstallView({
               {release.pageUrl}
             </span>
           )}
+          <label className="silent-toggle">
+            <input
+              type="checkbox"
+              checked={silent}
+              onChange={(event) => setSilent(event.target.checked)}
+              disabled={installing}
+            />
+            <span>静默安装（无界面）</span>
+          </label>
         </div>
         <div className="footer-actions">
           {installing && progress?.phase === "download" && (

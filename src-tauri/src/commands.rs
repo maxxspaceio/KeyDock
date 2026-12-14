@@ -62,6 +62,7 @@ pub struct InstallResult {
     pub status: String,
     pub installer_path: String,
     pub version: String,
+    pub silent: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -925,8 +926,10 @@ pub async fn start_install(
     app: AppHandle,
     state: State<'_, AppState>,
     app_id: String,
+    silent: Option<bool>,
 ) -> Result<InstallResult, String> {
     let entry = find_app(&state, &app_id)?;
+    let silent = silent.unwrap_or(false);
     emit_progress(
         &app,
         &progress(
@@ -1003,6 +1006,7 @@ pub async fn start_install(
                     status: "cancelled".into(),
                     installer_path: String::new(),
                     version: info.version,
+                    silent,
                 });
             }
             Err(err) => {
@@ -1015,6 +1019,22 @@ pub async fn start_install(
         }
     };
 
+    // 静默安装需要先确认扩展名能推断出参数，不行就拒绝执行避免半截静默。
+    let use_silent = if silent {
+        match apps::infer_silent_flags(
+            installer_path.file_name().and_then(|v| v.to_str()).unwrap_or(""),
+        ) {
+            Some(_) => true,
+            None => {
+                let hint = "该安装器无法自动推断静默参数（MSI/NSIS/Inno/WiX 自动支持），已退回普通安装界面。如需完全静默，建议直接用命令行确认参数。";
+                emit_progress(&app, &progress(&app_id, "warn", 0.0, 0, 0, hint, "warn"));
+                false
+            }
+        }
+    } else {
+        false
+    };
+
     emit_progress(
         &app,
         &progress(
@@ -1023,7 +1043,11 @@ pub async fn start_install(
             100.0,
             0,
             0,
-            "正在启动安装程序…",
+            if use_silent {
+                "正在执行静默安装…"
+            } else {
+                "正在启动安装程序…"
+            },
             "running",
         ),
     );
@@ -1033,7 +1057,15 @@ pub async fn start_install(
     let before_exes = crate::detect::snapshot_common_exes();
     let started = std::time::SystemTime::now();
 
-    if let Err(err) = apps::shell_open(&installer_path, None) {
+    if use_silent {
+        if let Err(err) = apps::run_installer_silent(&installer_path) {
+            emit_progress(
+                &app,
+                &progress(&app_id, "error", 100.0, 0, 0, err.clone(), "error"),
+            );
+            return Err(err);
+        }
+    } else if let Err(err) = apps::shell_open(&installer_path, None) {
         emit_progress(
             &app,
             &progress(&app_id, "error", 100.0, 0, 0, err.clone(), "error"),
@@ -1049,7 +1081,11 @@ pub async fn start_install(
             100.0,
             0,
             0,
-            "安装程序已启动，正在自动检测安装位置…",
+            if use_silent {
+                "静默安装已启动，正在自动检测安装位置…"
+            } else {
+                "安装程序已启动，正在自动检测安装位置…"
+            },
             "done",
         ),
     );
@@ -1077,6 +1113,7 @@ pub async fn start_install(
         status: "launched".into(),
         installer_path: installer_path.to_string_lossy().to_string(),
         version: info.version,
+        silent: use_silent,
     })
 }
 

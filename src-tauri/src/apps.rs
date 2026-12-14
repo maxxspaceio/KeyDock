@@ -241,9 +241,87 @@ pub fn shell_open(_path: &Path, _params: Option<&str>) -> Result<(), String> {
     Err("当前平台不支持".into())
 }
 
+/// 根据安装包扩展名推断静默参数，识别不出来时返回 None 让调用方决定是否继续。
+pub fn infer_silent_flags(name: &str) -> Option<Vec<String>> {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".msi") {
+        // msiexec /i xxx.msi /qn /norestart —— /q+ /q- 会弹进度条，/qn 才是完全静默。
+        Some(vec!["/qn".into(), "/norestart".into()])
+    } else if lower.ends_with(".exe") {
+        // NSIS /S 静默安装；带 /D= 可指定目录但 KeyDock 不需要干预。
+        if lower.contains("nsis") {
+            return Some(vec!["/S".into()]);
+        }
+        // Inno Setup：官方推荐 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART。
+        if lower.contains("inno") || lower.contains("innosetup") {
+            return Some(vec![
+                "/VERYSILENT".into(),
+                "/SUPPRESSMSGBOXES".into(),
+                "/NORESTART".into(),
+            ]);
+        }
+        // WiX Burn / WiX Toolset：/quiet /norestart。
+        if lower.contains("wix") || lower.contains("burn") {
+            return Some(vec!["/quiet".into(), "/norestart".into()]);
+        }
+        // 7-Zip 自解压：-y 全部覆盖，自动解压到临时目录。
+        if lower.contains("7z") || lower.contains("sevenzip") {
+            let tmp = std::env::temp_dir()
+                .join(format!("keydock-extract-{}", uuid::Uuid::new_v4()));
+            Some(vec![
+                "-y".into(),
+                "-o".to_string() + &tmp.to_string_lossy(),
+            ])
+        } else {
+            // 各厂商自研安装器：识别不出来，保持 GUI 或让用户自行配置。
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// 静默启动安装器：msi 走 msiexec，exe 走 Command::spawn。
+#[cfg(windows)]
+pub fn run_installer_silent(path: &Path) -> Result<(), String> {
+    let extension = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let Some(flags) = infer_silent_flags(path.file_name().and_then(|v| v.to_str()).unwrap_or("")) else {
+        return Err(format!(
+            "未能确定 {} 的静默参数，请先手动确认或改用普通安装",
+            path.display()
+        ));
+    };
+
+    let mut command = if extension == "msi" {
+        let mut cmd = std::process::Command::new("msiexec");
+        cmd.arg("/i").arg(path);
+        cmd
+    } else {
+        std::process::Command::new(path)
+    };
+    for flag in flags {
+        command.arg(flag);
+    }
+    // 静默模式下继承父进程标准流即可，不等待子进程。
+    let _ = command
+        .spawn()
+        .map_err(|e| format!("启动静默安装失败：{e}"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn run_installer_silent(_path: &Path) -> Result<(), String> {
+    Err("当前平台不支持".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::split_args;
+    use super::infer_silent_flags;
 
     #[test]
     fn splits_plain_arguments() {
@@ -261,5 +339,32 @@ mod tests {
     #[test]
     fn trims_extra_spaces() {
         assert!(split_args("   ").is_empty());
+    }
+
+    #[test]
+    fn infers_silent_flags_for_known_installers() {
+        assert_eq!(
+            infer_silent_flags("Setup.msi"),
+            Some(vec!["/qn".to_string(), "/norestart".to_string()])
+        );
+        assert_eq!(
+            infer_silent_flags("myapp-inno-setup.exe"),
+            Some(vec![
+                "/VERYSILENT".to_string(),
+                "/SUPPRESSMSGBOXES".to_string(),
+                "/NORESTART".to_string(),
+            ])
+        );
+        assert_eq!(
+            infer_silent_flags("nsis-installer.exe"),
+            Some(vec!["/S".to_string()])
+        );
+        assert_eq!(
+            infer_silent_flags("wix-bundle.exe"),
+            Some(vec!["/quiet".to_string(), "/norestart".to_string()])
+        );
+        // 厂商自研安装器：扩展名是 exe 但关键字不命中，返回 None。
+        assert!(infer_silent_flags("VisualStudioSetup.exe").is_none());
+        assert!(infer_silent_flags("Something.dmg").is_none());
     }
 }

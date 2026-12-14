@@ -888,6 +888,32 @@ html[data-theme="dark"] .btn-danger {
   gap: 12px;
 }
 
+.silent-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-container);
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  user-select: none;
+}
+
+.silent-toggle:hover {
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+}
+
+.silent-toggle input {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+
 /* ---------- Empty / loading ---------- */
 
 .empty-state {
